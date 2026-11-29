@@ -1,5 +1,16 @@
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useContext } from "react";
 import { createPortal } from "react-dom";
+
+const TooltipsEnabledContext = React.createContext<boolean>(true);
+
+export const TooltipsProvider: React.FC<{ enabled: boolean; children: React.ReactNode }> = ({
+  enabled,
+  children,
+}) => (
+  <TooltipsEnabledContext.Provider value={enabled}>
+    {children}
+  </TooltipsEnabledContext.Provider>
+);
 
 export interface WinTooltipProps {
   content: React.ReactNode;
@@ -21,6 +32,9 @@ export const WinTooltip: React.FC<WinTooltipProps> = ({
   disabled = false,
   children,
 }) => {
+  const globalTooltipsEnabled = useContext(TooltipsEnabledContext);
+  const effectiveDisabled = disabled || !globalTooltipsEnabled;
+
   const [isVisible, setIsVisible] = useState(false);
   const [isPositioned, setIsPositioned] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
@@ -102,7 +116,7 @@ export const WinTooltip: React.FC<WinTooltipProps> = ({
   }, []);
 
   const scheduleShow = useCallback(() => {
-    if (disabled || !content) return;
+    if (effectiveDisabled || !content) return;
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current);
     }
@@ -114,7 +128,7 @@ export const WinTooltip: React.FC<WinTooltipProps> = ({
       setIsPositioned(false);
       setIsVisible(true);
     }, waitMs);
-  }, [disabled, content, delay]);
+  }, [effectiveDisabled, content, delay]);
 
   // Measure and position synchronously before browser paint
   useLayoutEffect(() => {
@@ -147,10 +161,10 @@ export const WinTooltip: React.FC<WinTooltipProps> = ({
   // Hide if disabled becomes true while visible (WebView2 skips mouseleave on disabled elements)
   const childDisabled = Boolean((children.props as any)?.disabled);
   useEffect(() => {
-    if ((disabled || childDisabled) && isVisible) {
+    if ((effectiveDisabled || childDisabled) && isVisible) {
       hideTooltip();
     }
-  }, [disabled, childDisabled, isVisible, hideTooltip]);
+  }, [effectiveDisabled, childDisabled, isVisible, hideTooltip]);
 
   useEffect(() => {
     return () => {
@@ -200,7 +214,7 @@ export const WinTooltip: React.FC<WinTooltipProps> = ({
   });
 
   const tooltipNode =
-    isVisible && content
+    isVisible && !effectiveDisabled && content
       ? createPortal(
           <div
             ref={tooltipRef}

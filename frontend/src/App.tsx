@@ -127,6 +127,8 @@ import {
   BookOpen,
   GitBranch,
   User,
+  Settings,
+  MessageSquare,
 } from "lucide-react";
 
 
@@ -203,7 +205,7 @@ const EventsOff = (eventName: string) => {
 
 import type { EditServerData } from "./components/modals/EditServerModal";
 import { WinModal } from "./components/ui/WinModal";
-import { WinTooltip } from "./components/ui/WinTooltip";
+import { WinTooltip, TooltipsProvider } from "./components/ui/WinTooltip";
 import { WinConfirmModal } from "./components/ui/WinConfirmModal";
 
 const InspectLogsModal = lazy(() => import("./components/modals/InspectLogsModal").then((m) => ({ default: m.InspectLogsModal })));
@@ -297,9 +299,22 @@ const checkIsRealErrorLog = (status: string, message: string): boolean => {
 const isIpAddress = (val: string) => /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test((val || "").trim());
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<"wizard" | "servers" | "about">("wizard");
+  const [activeTab, setActiveTab] = useState<"wizard" | "servers" | "settings" | "about">("wizard");
   const [step, setStep] = useState<number>(1);
   const [stepDirection, setStepDirection] = useState<"forward" | "backward">("forward");
+
+  const [tooltipsEnabled, setTooltipsEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem("remna_tooltips_enabled");
+    return saved === null ? true : saved === "true";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("remna_tooltips_enabled", String(tooltipsEnabled));
+  }, [tooltipsEnabled]);
+
+  const toggleTooltips = () => {
+    setTooltipsEnabled((prev) => !prev);
+  };
 
   const [theme, setTheme] = useState<"dark" | "light">(() => {
 
@@ -3365,7 +3380,7 @@ export function App() {
 
 
   return (
-
+    <TooltipsProvider enabled={tooltipsEnabled}>
     <div className="app-container">
 
       {/* Toast Notification Container */}
@@ -3464,6 +3479,16 @@ export function App() {
             </div>
           </WinTooltip>
 
+          <WinTooltip content="Настройки" placement="right" disabled={!sidebarCollapsed}>
+            <div
+              className={`nav-item ${activeTab === "settings" ? "active" : ""}`}
+              onClick={() => setActiveTab("settings")}
+            >
+              <span className="nav-item-icon"><Settings size={16} /></span>
+              <span>Настройки</span>
+            </div>
+          </WinTooltip>
+
           <WinTooltip content="О программе" placement="right" disabled={!sidebarCollapsed}>
             <div
               className={`nav-item ${activeTab === "about" ? "active" : ""}`}
@@ -3534,6 +3559,8 @@ export function App() {
               {activeTab === "wizard" && "Мастер развертывания"}
 
               {activeTab === "servers" && "Мои серверы"}
+
+              {activeTab === "settings" && "Настройки"}
 
               {activeTab === "about" && "О программе"}
 
@@ -7285,6 +7312,113 @@ export function App() {
 
                 ================================================================ */}
 
+            {activeTab === "settings" && (
+              <div key="tab-settings" className="tab-enter">
+                <div className="page-header">
+                  <h1 className="page-title">Настройки</h1>
+                  <p className="page-desc">
+                    Параметры интерфейса, всплывающих подсказок и локальной безопасности приложения.
+                  </p>
+                </div>
+
+                <div className="settings-group-title">Интерфейс и поведение</div>
+                <div className="settings-card-group" style={{ marginBottom: "20px" }}>
+                  {[
+                    {
+                      key: "tooltips",
+                      icon: <MessageSquare size={18} />,
+                      title: "Всплывающие подсказки при наведении",
+                      desc: "Показывать пояснения и горячие клавиши при наведении курсора на кнопки и элементы панели",
+                      checked: tooltipsEnabled,
+                      onToggle: toggleTooltips,
+                    },
+                    {
+                      key: "light-theme",
+                      icon: theme === "dark" ? <Moon size={18} /> : <Sun size={18} />,
+                      title: "Светлая тема оформления",
+                      desc: "Переключение между тёмной и светлой темой интерфейса",
+                      checked: theme === "light",
+                      onToggle: toggleTheme,
+                    },
+                    {
+                      key: "compact-sidebar",
+                      icon: <Menu size={18} />,
+                      title: "Компактная боковая панель",
+                      desc: "Свернуть левое меню в режим иконок (Ctrl+B)",
+                      checked: sidebarCollapsed,
+                      onToggle: toggleSidebar,
+                    },
+                  ].map((item) => (
+                    <div key={item.key} className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon">{item.icon}</div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">{item.title}</div>
+                          <div className="settings-card-desc">{item.desc}</div>
+                        </div>
+                      </div>
+                      <div className="settings-card-action">
+                        <div
+                          role="switch"
+                          aria-checked={item.checked}
+                          tabIndex={0}
+                          className={`win-switch ${item.checked ? "active" : ""}`}
+                          onClick={item.onToggle}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              item.onToggle();
+                            }
+                          }}
+                        >
+                          <div className="win-switch-track">
+                            <div className="win-switch-thumb" />
+                          </div>
+                          <span className="win-switch-label">{item.checked ? "Вкл" : "Откл"}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="settings-group-title">Безопасность и хранилище</div>
+                <div className="settings-card-group">
+                  <div className="settings-card-row">
+                    <div className="settings-card-info">
+                      <div className="settings-card-icon">
+                        {vaultStatus?.enabled ? (
+                          <Lock size={18} style={{ color: "var(--win-accent-primary)" }} />
+                        ) : (
+                          <ShieldCheck size={18} style={{ color: "#10b981" }} />
+                        )}
+                      </div>
+                      <div className="settings-card-text">
+                        <div className="settings-card-title">
+                          Шифрование локальных секретов: {vaultStatus?.enabled ? "Мастер-пароль (Argon2id + AES-256-GCM)" : osProtectionLabel}
+                        </div>
+                        <div className="settings-card-desc">
+                          {vaultStatus?.enabled
+                            ? `База серверов и токены защищены мастер-паролем. Автоблокировка: ${vaultStatus.auto_lock_minutes > 0 ? `${vaultStatus.auto_lock_minutes} мин.` : "отключена"}.`
+                            : `Пароли серверов, ключи и API-токены защищены через ${osProtectionLabel}.`}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="settings-card-action">
+                      <button
+                        type="button"
+                        className="win-button"
+                        style={{ height: "28px", fontSize: "11.5px" }}
+                        onClick={() => setVaultSettingsOpen(true)}
+                      >
+                        <KeyRound size={12} />
+                        <span>Настройки защиты</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {activeTab === "about" && (
               <div key="tab-about" className="tab-enter">
                 <div className="page-header">
@@ -7951,6 +8085,7 @@ export function App() {
       </Suspense>
 
     </div>
+    </TooltipsProvider>
 
   );
 
