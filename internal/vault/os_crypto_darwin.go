@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"remna-ui/internal/crypto"
@@ -20,18 +21,26 @@ const (
 	keychainAccount = "vault-os-key"
 )
 
-var platformUUIDRegex = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([^"]+)"`)
+var (
+	platformUUIDRegex      = regexp.MustCompile(`"IOPlatformUUID"\s*=\s*"([^"]+)"`)
+	darwinPlatformUUIDOnce sync.Once
+	darwinPlatformUUID     = "darwin-host"
+)
 
 func getDarwinPlatformUUID() string {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
-	if err == nil {
-		if m := platformUUIDRegex.FindSubmatch(out); len(m) == 2 {
-			return strings.TrimSpace(string(m[1]))
+	darwinPlatformUUIDOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
+		if err == nil {
+			if m := platformUUIDRegex.FindSubmatch(out); len(m) == 2 {
+				if trimmed := strings.TrimSpace(string(m[1])); trimmed != "" {
+					darwinPlatformUUID = trimmed
+				}
+			}
 		}
-	}
-	return "darwin-host"
+	})
+	return darwinPlatformUUID
 }
 
 func getOrCreateKeychainKey() ([]byte, bool) {
