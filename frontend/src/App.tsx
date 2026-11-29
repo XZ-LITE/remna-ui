@@ -7317,102 +7317,43 @@ export function App() {
                 <div className="page-header">
                   <h1 className="page-title">Настройки</h1>
                   <p className="page-desc">
-                    Параметры интерфейса, всплывающих подсказок и локальной безопасности приложения.
+                    Параметры интерфейса и поведения приложения.
                   </p>
                 </div>
 
-                <div className="settings-group-title">Интерфейс и поведение</div>
-                <div className="settings-card-group" style={{ marginBottom: "20px" }}>
-                  {[
-                    {
-                      key: "tooltips",
-                      icon: <MessageSquare size={18} />,
-                      title: "Всплывающие подсказки при наведении",
-                      desc: "Показывать пояснения и горячие клавиши при наведении курсора на кнопки и элементы панели",
-                      checked: tooltipsEnabled,
-                      onToggle: toggleTooltips,
-                    },
-                    {
-                      key: "light-theme",
-                      icon: theme === "dark" ? <Moon size={18} /> : <Sun size={18} />,
-                      title: "Светлая тема оформления",
-                      desc: "Переключение между тёмной и светлой темой интерфейса",
-                      checked: theme === "light",
-                      onToggle: toggleTheme,
-                    },
-                    {
-                      key: "compact-sidebar",
-                      icon: <Menu size={18} />,
-                      title: "Компактная боковая панель",
-                      desc: "Свернуть левое меню в режим иконок (Ctrl+B)",
-                      checked: sidebarCollapsed,
-                      onToggle: toggleSidebar,
-                    },
-                  ].map((item) => (
-                    <div key={item.key} className="settings-card-row">
-                      <div className="settings-card-info">
-                        <div className="settings-card-icon">{item.icon}</div>
-                        <div className="settings-card-text">
-                          <div className="settings-card-title">{item.title}</div>
-                          <div className="settings-card-desc">{item.desc}</div>
-                        </div>
-                      </div>
-                      <div className="settings-card-action">
-                        <div
-                          role="switch"
-                          aria-checked={item.checked}
-                          tabIndex={0}
-                          className={`win-switch ${item.checked ? "active" : ""}`}
-                          onClick={item.onToggle}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              item.onToggle();
-                            }
-                          }}
-                        >
-                          <div className="win-switch-track">
-                            <div className="win-switch-thumb" />
-                          </div>
-                          <span className="win-switch-label">{item.checked ? "Вкл" : "Откл"}</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="settings-group-title">Безопасность и хранилище</div>
+                <div className="settings-group-title">Интерфейс</div>
                 <div className="settings-card-group">
                   <div className="settings-card-row">
                     <div className="settings-card-info">
                       <div className="settings-card-icon">
-                        {vaultStatus?.enabled ? (
-                          <Lock size={18} style={{ color: "var(--win-accent-primary)" }} />
-                        ) : (
-                          <ShieldCheck size={18} style={{ color: "#10b981" }} />
-                        )}
+                        <MessageSquare size={18} />
                       </div>
                       <div className="settings-card-text">
-                        <div className="settings-card-title">
-                          Шифрование локальных секретов: {vaultStatus?.enabled ? "Мастер-пароль (Argon2id + AES-256-GCM)" : osProtectionLabel}
-                        </div>
+                        <div className="settings-card-title">Всплывающие подсказки при наведении</div>
                         <div className="settings-card-desc">
-                          {vaultStatus?.enabled
-                            ? `База серверов и токены защищены мастер-паролем. Автоблокировка: ${vaultStatus.auto_lock_minutes > 0 ? `${vaultStatus.auto_lock_minutes} мин.` : "отключена"}.`
-                            : `Пароли серверов, ключи и API-токены защищены через ${osProtectionLabel}.`}
+                          Показывать пояснения и горячие клавиши при наведении курсора на кнопки и элементы панели
                         </div>
                       </div>
                     </div>
                     <div className="settings-card-action">
-                      <button
-                        type="button"
-                        className="win-button"
-                        style={{ height: "28px", fontSize: "11.5px" }}
-                        onClick={() => setVaultSettingsOpen(true)}
+                      <div
+                        role="switch"
+                        aria-checked={tooltipsEnabled}
+                        tabIndex={0}
+                        className={`win-switch ${tooltipsEnabled ? "active" : ""}`}
+                        onClick={toggleTooltips}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            toggleTooltips();
+                          }
+                        }}
                       >
-                        <KeyRound size={12} />
-                        <span>Настройки защиты</span>
-                      </button>
+                        <div className="win-switch-track">
+                          <div className="win-switch-thumb" />
+                        </div>
+                        <span className="win-switch-label">{tooltipsEnabled ? "Вкл" : "Откл"}</span>
+                      </div>
                     </div>
                   </div>
                 </div>
