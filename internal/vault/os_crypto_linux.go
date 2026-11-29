@@ -5,6 +5,7 @@ package vault
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"strings"
 	"time"
