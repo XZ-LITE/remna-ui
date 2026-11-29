@@ -377,6 +377,10 @@ func (a *App) SetAutoLockMinutes(mins int) types.CommandResult {
 	return types.CommandResult{Success: true}
 }
 
+func (a *App) SetSSHTimeout(seconds int) {
+	admin.SetSSHTimeout(seconds)
+}
+
 func (a *App) SetSecureValue(key, value string) types.CommandResult {
 	err := admin.SetSecureValue(key, value)
 	if err != nil {

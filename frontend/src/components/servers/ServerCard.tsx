@@ -42,6 +42,23 @@ import { WinActionMenu } from "../ui/WinActionMenu";
 
 const isIpAddress = (val: string) => /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test((val || "").trim());
 
+const maskHost = (raw: string): string => {
+  const val = (raw || "").trim();
+  if (!val) return val;
+  if (isIpAddress(val)) {
+    const parts = val.split(".");
+    return `${parts[0]}.***.***.${parts[3]}`;
+  }
+  const dotIdx = val.indexOf(".");
+  if (dotIdx > 0) {
+    const first = val.slice(0, dotIdx);
+    const rest = val.slice(dotIdx);
+    const vis = first.slice(0, Math.min(2, first.length));
+    return `${vis}***${rest}`;
+  }
+  return val.length > 2 ? `${val.slice(0, 2)}***` : "***";
+};
+
 export interface ServerCardProps {
   srv: types.SavedServer;
   isChild?: boolean;
@@ -57,6 +74,7 @@ export interface ServerCardProps {
   savedServers?: types.SavedServer[];
   isSshCopied?: boolean;
   isDecoyCopied?: boolean;
+  privacyMode?: boolean;
 
   toggleServerCollapse: (id: string) => void;
   setActiveServerMenu: (id: string | null) => void;
@@ -104,6 +122,7 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
   savedServers = [],
   isSshCopied = false,
   isDecoyCopied = false,
+  privacyMode = false,
   toggleServerCollapse,
   setActiveServerMenu,
   setServerSubTab,
@@ -223,9 +242,9 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                   {isMaster ? <Server size={22} /> : <Radio size={22} />}
                                 </div>
                                 <div className="server-identity-text">
-                                  <span className="server-name" title={srv.label || srv.host}>
+                                  <span className="server-name" title={srv.label || (privacyMode ? maskHost(srv.host) : srv.host)}>
                                     {(srv as any).location_code && `${(srv as any).location_code} · `}
-                                    {srv.label || srv.host}
+                                    {srv.label || (privacyMode ? maskHost(srv.host) : srv.host)}
                                   </span>
                                   {isMaster ? (
                                     <>
@@ -274,7 +293,7 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                           ) : (
                                             <>
                                               <Globe size={10} />
-                                              <span>{(srv as any).decoy_domain}</span>
+                                              <span>{privacyMode ? maskHost((srv as any).decoy_domain) : (srv as any).decoy_domain}</span>
                                             </>
                                           )}
                                         </span>
@@ -620,7 +639,7 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                     ) : (
                                       <>
                                         <TerminalIcon size={11} />
-                                        <span>{srv.username}@{srv.host}:{srv.port}</span>
+                                        <span>{srv.username}@{privacyMode ? maskHost(srv.host) : srv.host}:{srv.port}</span>
                                         <Copy size={10} style={{ opacity: 0.6 }} />
                                       </>
                                     )}
@@ -1125,7 +1144,7 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                       <AlertTriangle size={20} style={{ color: "#ef4444", flexShrink: 0 }} />
                                       <div>
                                         <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--win-text-primary)" }}>
-                                          Сервер не отвечает по SSH ({srv.host}:{srv.port || 22})
+                                          Сервер не отвечает по SSH ({privacyMode ? maskHost(srv.host) : srv.host}:{srv.port || 22})
                                         </div>
                                         <div style={{ fontSize: "11.5px", color: "var(--win-text-secondary)", marginTop: "2px", lineHeight: 1.4 }}>
                                           {status.error || "Соединение отклонено или превышен таймаут ответа. Проверьте сеть и статус VPS."}
@@ -1508,7 +1527,7 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                         ) : (
                                           <>
                                             1. Откройте панель Remnawave → <strong>Nodes → Create Node</strong>.<br />
-                                            2. Укажите адрес <code>{srv.host}</code> и порт <code>2222</code>.<br />
+                                            2. Укажите адрес <code>{privacyMode ? maskHost(srv.host) : srv.host}</code> и порт <code>2222</code>.<br />
                                             3. Скопируйте <code>SECRET_KEY</code> и привяжите его к ноде.
                                           </>
                                         )}

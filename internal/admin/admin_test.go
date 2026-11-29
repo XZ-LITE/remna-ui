@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"remna-ui/internal/types"
 )
 
@@ -350,6 +351,29 @@ func TestParseContainerLine_HealthcheckMatrix(t *testing.T) {
 				t.Errorf("info.Healthy = %q, want %q", info.Healthy, tt.wantHealthy)
 			}
 		})
+	}
+}
+
+func TestSetSSHTimeout(t *testing.T) {
+	defer SetSSHTimeout(10)
+
+	if got := GetSSHTimeout(); got != 10*time.Second {
+		t.Fatalf("default GetSSHTimeout() = %v, want 10s", got)
+	}
+
+	SetSSHTimeout(20)
+	if got := GetSSHTimeout(); got != 20*time.Second {
+		t.Errorf("GetSSHTimeout() after SetSSHTimeout(20) = %v, want 20s", got)
+	}
+
+	SetSSHTimeout(1)
+	if got := GetSSHTimeout(); got != 3*time.Second {
+		t.Errorf("GetSSHTimeout() clamp min = %v, want 3s", got)
+	}
+
+	SetSSHTimeout(120)
+	if got := GetSSHTimeout(); got != 60*time.Second {
+		t.Errorf("GetSSHTimeout() clamp max = %v, want 60s", got)
 	}
 }
 

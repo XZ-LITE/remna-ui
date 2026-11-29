@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"time"
 
@@ -485,12 +486,32 @@ func getSSHClient(server types.SavedServer) (*ssh.Client, error) {
 		User:            user,
 		Auth:            authMethods,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         8 * time.Second,
+		Timeout:         GetSSHTimeout(),
 	}
 
 	addr := net.JoinHostPort(server.Host, fmt.Sprintf("%d", port))
 	return ssh.Dial("tcp", addr, cfg)
 
+}
+
+var sshConnectTimeoutNanos atomic.Int64
+
+// SetSSHTimeout configures the TCP/SSH dial timeout, clamped between 3 and 60 seconds.
+func SetSSHTimeout(seconds int) {
+	if seconds < 3 {
+		seconds = 3
+	} else if seconds > 60 {
+		seconds = 60
+	}
+	sshConnectTimeoutNanos.Store(int64(time.Duration(seconds) * time.Second))
+}
+
+// GetSSHTimeout returns the configured SSH dial timeout (defaulting to 10s).
+func GetSSHTimeout() time.Duration {
+	if v := sshConnectTimeoutNanos.Load(); v > 0 {
+		return time.Duration(v)
+	}
+	return 10 * time.Second
 }
 
 // pooledSSHClient holds a cached SSH client, its last activity timestamp, and in-use reference count

@@ -262,6 +262,10 @@ export function SetMasterPassword(oldPass: string, newPass: string): $Cancellabl
     });
 }
 
+export function SetSSHTimeout(seconds: number): $CancellablePromise<void> {
+    return $Call.ByID(1067999782, seconds);
+}
+
 export function SetSecureValue(key: string, value: string): $CancellablePromise<types$0.CommandResult> {
     return $Call.ByID(325963795, key, value).then(($result: any) => {
         return $$createType0($result);

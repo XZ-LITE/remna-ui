@@ -62,7 +62,7 @@ func getSSHConfig(user, password, keyPath string) (*ssh.ClientConfig, error) {
 		User:            user,
 		Auth:            authMethods,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         10 * time.Second,
+		Timeout:         admin.GetSSHTimeout(),
 	}, nil
 }
 

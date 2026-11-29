@@ -190,6 +190,7 @@ const {
   SetMasterPassword,
   DisableMasterPassword,
   SetAutoLockMinutes,
+  SetSSHTimeout,
   SetSecureValue,
   GetSecureValue,
 } = AppBindings;
@@ -299,7 +300,32 @@ const checkIsRealErrorLog = (status: string, message: string): boolean => {
 const isIpAddress = (val: string) => /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/.test((val || "").trim());
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<"wizard" | "servers" | "settings" | "about">("wizard");
+  const [startupTab, setStartupTab] = useState<"wizard" | "servers" | "last">(() => {
+    const saved = localStorage.getItem("remna_startup_tab");
+    if (saved === "servers" || saved === "last" || saved === "wizard") return saved;
+    return "wizard";
+  });
+
+  const [activeTab, setActiveTab] = useState<"wizard" | "servers" | "settings" | "about">(() => {
+    const mode = localStorage.getItem("remna_startup_tab");
+    if (mode === "servers") return "servers";
+    if (mode === "last") {
+      const last = localStorage.getItem("remna_last_tab");
+      if (last === "servers" || last === "wizard") return last;
+    }
+    return "wizard";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("remna_startup_tab", startupTab);
+  }, [startupTab]);
+
+  useEffect(() => {
+    if (activeTab === "wizard" || activeTab === "servers") {
+      localStorage.setItem("remna_last_tab", activeTab);
+    }
+  }, [activeTab]);
+
   const [step, setStep] = useState<number>(1);
   const [stepDirection, setStepDirection] = useState<"forward" | "backward">("forward");
 
@@ -315,6 +341,61 @@ export function App() {
   const toggleTooltips = () => {
     setTooltipsEnabled((prev) => !prev);
   };
+
+  const [autoInspectOnStartup, setAutoInspectOnStartup] = useState<boolean>(() => {
+    const saved = localStorage.getItem("remna_auto_inspect");
+    return saved === null ? true : saved === "true";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("remna_auto_inspect", String(autoInspectOnStartup));
+  }, [autoInspectOnStartup]);
+
+  const [serverCardsMode, setServerCardsMode] = useState<"expanded" | "collapsed" | "remember">(() => {
+    const saved = localStorage.getItem("remna_cards_mode");
+    if (saved === "collapsed" || saved === "remember" || saved === "expanded") return saved;
+    return "expanded";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("remna_cards_mode", serverCardsMode);
+  }, [serverCardsMode]);
+
+  const [privacyMode, setPrivacyMode] = useState<boolean>(() => {
+    return localStorage.getItem("remna_privacy_mode") === "true";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("remna_privacy_mode", String(privacyMode));
+  }, [privacyMode]);
+
+  const [sshTimeoutSec, setSshTimeoutSec] = useState<number>(() => {
+    const raw = parseInt(localStorage.getItem("remna_ssh_timeout_sec") || "10", 10);
+    if (raw === 5 || raw === 10 || raw === 20 || raw === 30) return raw;
+    return 10;
+  });
+
+  useEffect(() => {
+    localStorage.setItem("remna_ssh_timeout_sec", String(sshTimeoutSec));
+    SetSSHTimeout(sshTimeoutSec).catch(() => {});
+  }, [sshTimeoutSec]);
+
+  const [terminalAutoScroll, setTerminalAutoScroll] = useState<boolean>(() => {
+    const saved = localStorage.getItem("remna_terminal_autoscroll");
+    return saved === null ? true : saved === "true";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("remna_terminal_autoscroll", String(terminalAutoScroll));
+  }, [terminalAutoScroll]);
+
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(() => {
+    return localStorage.getItem("remna_auto_check_updates") === "true";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("remna_auto_check_updates", String(autoCheckUpdates));
+  }, [autoCheckUpdates]);
 
   const [theme, setTheme] = useState<"dark" | "light">(() => {
 
@@ -787,7 +868,24 @@ export function App() {
 
   const [serverLoading, setServerLoading] = useState<{ [id: string]: boolean }>({});
 
-  const [collapsedServers, setCollapsedServers] = useState<Record<string, boolean>>({});
+  const [collapsedServers, setCollapsedServers] = useState<Record<string, boolean>>(() => {
+    const mode = localStorage.getItem("remna_cards_mode");
+    if (mode === "remember") {
+      try {
+        const raw = localStorage.getItem("remna_collapsed_servers");
+        if (raw) return JSON.parse(raw) || {};
+      } catch {}
+    }
+    return {};
+  });
+
+  useEffect(() => {
+    if (serverCardsMode === "remember") {
+      try {
+        localStorage.setItem("remna_collapsed_servers", JSON.stringify(collapsedServers));
+      } catch {}
+    }
+  }, [collapsedServers, serverCardsMode]);
 
   const toggleServerCollapse = useCallback((id: string) => {
     setCollapsedServers((prev) => ({
@@ -984,7 +1082,7 @@ export function App() {
 
   useEffect(() => {
 
-    if (!terminalEndRef.current) return;
+    if (!terminalAutoScroll || !terminalEndRef.current) return;
 
     if (scrollRafRef.current) {
 
@@ -1031,7 +1129,7 @@ export function App() {
         setVaultUnlockOpen(false);
         const st = await GetVaultStatus();
         setVaultStatus(st);
-        await loadServers(activeTab === "wizard" && step === 1 && !isDeploying && !deployFinished);
+        await loadServers(autoInspectOnStartup);
 
         // Migrate legacy localStorage tokens if present
         const localToken = localStorage.getItem("rw_api_token");
@@ -1113,12 +1211,23 @@ export function App() {
         if (secToken && !nodeApiToken) {
           setNodeApiToken(secToken);
         }
-        loadServers(true);
+        loadServers(autoInspectOnStartup);
       } else {
         loadServers(false);
       }
     };
     initApp();
+
+    if (autoCheckUpdates) {
+      CheckAppUpdate("XZ-LITE/remna-ui")
+        .then((res) => {
+          if (res?.has_update) {
+            setUpdateInfo(res);
+            addToast("info", `Доступна новая версия Remnawave UI: ${res.latest_version}`);
+          }
+        })
+        .catch(() => {});
+    }
   }, []);
 
   // Global Shortcuts: Ctrl+L (Lock Vault), Ctrl+R / F5 (Inspect All), Ctrl+N (Add Server)
@@ -1175,18 +1284,28 @@ export function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [vaultStatus, activeTab, savedServers.length, serverLoading, confirmModal, editServerModal, nodeModal, vaultUnlockOpen, vaultSettingsOpen]);
 
-  const loadServers = async (autoNavigate: boolean = true) => {
+  const loadServers = async (shouldInspect: boolean = false) => {
     setLoadingServersList(true);
     try {
       const list = await GetServers();
-      setSavedServers(list || []);
+      const servers = list || [];
+      setSavedServers(servers);
 
-      // If we have servers on startup, open the servers dashboard and poll status
-      if (autoNavigate && list && list.length > 0) {
-        setActiveTab("servers");
-        if (Object.keys(serverStatus).length === 0) {
-          handleInspectServer(list[0]);
-        }
+      if (serverCardsMode === "collapsed" && servers.length > 0) {
+        setCollapsedServers((prev) => {
+          const next = { ...prev };
+          for (const s of servers) {
+            if (next[s.id] === undefined) {
+              next[s.id] = true;
+            }
+          }
+          return next;
+        });
+      }
+
+      // Poll first server status on startup when enabled
+      if (shouldInspect && servers.length > 0 && Object.keys(serverStatus).length === 0) {
+        handleInspectServer(servers[0]);
       }
     } catch (e) {
       console.error(e);
@@ -7270,6 +7389,7 @@ export function App() {
                           savedServers={savedServers}
                           isSshCopied={copiedKey === `ssh-${srv.id}`}
                           isDecoyCopied={copiedKey === `decoy-${srv.id}`}
+                          privacyMode={privacyMode}
                           {...stableServerCardActions}
                         />
                       );
@@ -7312,53 +7432,194 @@ export function App() {
 
                 ================================================================ */}
 
-            {activeTab === "settings" && (
-              <div key="tab-settings" className="tab-enter">
-                <div className="page-header">
-                  <h1 className="page-title">Настройки</h1>
-                  <p className="page-desc">
-                    Параметры интерфейса и поведения приложения.
-                  </p>
+            {activeTab === "settings" && (() => {
+              const renderSwitchControl = (checked: boolean, onToggle: () => void) => (
+                <div
+                  role="switch"
+                  aria-checked={checked}
+                  tabIndex={0}
+                  className={`win-switch ${checked ? "active" : ""}`}
+                  onClick={onToggle}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onToggle();
+                    }
+                  }}
+                >
+                  <div className="win-switch-track">
+                    <div className="win-switch-thumb" />
+                  </div>
+                  <span className="win-switch-label">{checked ? "Вкл" : "Откл"}</span>
                 </div>
+              );
 
-                <div className="settings-group-title">Интерфейс</div>
-                <div className="settings-card-group">
-                  <div className="settings-card-row">
-                    <div className="settings-card-info">
-                      <div className="settings-card-icon">
-                        <MessageSquare size={18} />
-                      </div>
-                      <div className="settings-card-text">
-                        <div className="settings-card-title">Всплывающие подсказки при наведении</div>
-                        <div className="settings-card-desc">
-                          Показывать пояснения и горячие клавиши при наведении курсора на кнопки и элементы панели
+              return (
+                <div key="tab-settings" className="tab-enter">
+                  <div className="page-header">
+                    <h1 className="page-title">Настройки</h1>
+                    <p className="page-desc">
+                      Параметры интерфейса, поведения при запуске, SSH-подключений и терминала.
+                    </p>
+                  </div>
+
+                  <div className="settings-group-title">Интерфейс и запуск</div>
+                  <div className="settings-card-group" style={{ marginBottom: "20px" }}>
+                    <div className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon"><MessageSquare size={18} /></div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">Всплывающие подсказки при наведении</div>
+                          <div className="settings-card-desc">
+                            Показывать пояснения и горячие клавиши при наведении курсора на кнопки и элементы панели
+                          </div>
                         </div>
+                      </div>
+                      <div className="settings-card-action">{renderSwitchControl(tooltipsEnabled, toggleTooltips)}</div>
+                    </div>
+
+                    <div className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon"><Layers size={18} /></div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">Стартовая вкладка при открытии</div>
+                          <div className="settings-card-desc">
+                            Какой раздел открывать сразу после запуска приложения
+                          </div>
+                        </div>
+                      </div>
+                      <div className="settings-card-action">
+                        <WinSelect
+                          style={{ minWidth: "200px" }}
+                          value={startupTab}
+                          onChange={(val) => setStartupTab(val as "wizard" | "servers" | "last")}
+                          options={[
+                            { value: "wizard", label: "Мастер развертывания" },
+                            { value: "servers", label: "Мои серверы" },
+                            { value: "last", label: "Последняя открытая" },
+                          ]}
+                        />
                       </div>
                     </div>
-                    <div className="settings-card-action">
-                      <div
-                        role="switch"
-                        aria-checked={tooltipsEnabled}
-                        tabIndex={0}
-                        className={`win-switch ${tooltipsEnabled ? "active" : ""}`}
-                        onClick={toggleTooltips}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            toggleTooltips();
-                          }
-                        }}
-                      >
-                        <div className="win-switch-track">
-                          <div className="win-switch-thumb" />
+
+                    <div className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon"><Server size={18} /></div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">Вид карточек серверов при открытии</div>
+                          <div className="settings-card-desc">
+                            Начальное состояние списка карточек на вкладке «Мои серверы»
+                          </div>
                         </div>
-                        <span className="win-switch-label">{tooltipsEnabled ? "Вкл" : "Откл"}</span>
+                      </div>
+                      <div className="settings-card-action">
+                        <WinSelect
+                          style={{ minWidth: "200px" }}
+                          value={serverCardsMode}
+                          onChange={(val) => setServerCardsMode(val as "expanded" | "collapsed" | "remember")}
+                          options={[
+                            { value: "expanded", label: "Развернуты" },
+                            { value: "collapsed", label: "Свернуты по умолчанию" },
+                            { value: "remember", label: "Запоминать состояние" },
+                          ]}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon"><EyeOff size={18} /></div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">Режим скрытия данных (для скриншотов)</div>
+                          <div className="settings-card-desc">
+                            Маскирует IP-адреса, домены и SSH-строки в карточках серверов, не нарушая работу кнопок копирования
+                          </div>
+                        </div>
+                      </div>
+                      <div className="settings-card-action">
+                        {renderSwitchControl(privacyMode, () => setPrivacyMode((p) => !p))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="settings-group-title">Сеть и SSH</div>
+                  <div className="settings-card-group" style={{ marginBottom: "20px" }}>
+                    <div className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon"><RefreshCw size={18} /></div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">Автоопрос серверов при запуске</div>
+                          <div className="settings-card-desc">
+                            Автоматически проверять статус первого сервера по SSH сразу после старта программы
+                          </div>
+                        </div>
+                      </div>
+                      <div className="settings-card-action">
+                        {renderSwitchControl(autoInspectOnStartup, () => setAutoInspectOnStartup((p) => !p))}
+                      </div>
+                    </div>
+
+                    <div className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon"><Clock size={18} /></div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">Таймаут SSH-подключения</div>
+                          <div className="settings-card-desc">
+                            Максимальное время ожидания ответа при установке SSH-соединения с VPS
+                          </div>
+                        </div>
+                      </div>
+                      <div className="settings-card-action">
+                        <WinSelect
+                          style={{ minWidth: "150px" }}
+                          value={String(sshTimeoutSec)}
+                          onChange={(val) => setSshTimeoutSec(parseInt(val, 10) || 10)}
+                          options={[
+                            { value: "5", label: "5 секунд" },
+                            { value: "10", label: "10 секунд" },
+                            { value: "20", label: "20 секунд" },
+                            { value: "30", label: "30 секунд" },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="settings-group-title">Терминал и обновления</div>
+                  <div className="settings-card-group">
+                    <div className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon"><TerminalIcon size={18} /></div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">Автопрокрутка логов терминала</div>
+                          <div className="settings-card-desc">
+                            Автоматически прокручивать окно терминала вниз по мере поступления новых строк
+                          </div>
+                        </div>
+                      </div>
+                      <div className="settings-card-action">
+                        {renderSwitchControl(terminalAutoScroll, () => setTerminalAutoScroll((p) => !p))}
+                      </div>
+                    </div>
+
+                    <div className="settings-card-row">
+                      <div className="settings-card-info">
+                        <div className="settings-card-icon"><Download size={18} /></div>
+                        <div className="settings-card-text">
+                          <div className="settings-card-title">Проверять обновления при запуске</div>
+                          <div className="settings-card-desc">
+                            Тихо проверять наличие новой версии на GitHub при старте и уведомлять только при выходе обновления
+                          </div>
+                        </div>
+                      </div>
+                      <div className="settings-card-action">
+                        {renderSwitchControl(autoCheckUpdates, () => setAutoCheckUpdates((p) => !p))}
                       </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {activeTab === "about" && (
               <div key="tab-about" className="tab-enter">
