@@ -144,6 +144,9 @@ if [ "$USE_NATIVE" -eq 1 ]; then
   if ! grep -q '^Table = off' "$WGCF_DIR/wgcf-profile.conf"; then
     sed -i '/^MTU =/a Table = off' "$WGCF_DIR/wgcf-profile.conf"
   fi
+  if ! grep -q '^PostUp =' "$WGCF_DIR/wgcf-profile.conf"; then
+    sed -i '/^Table = off/a PostUp = ip -4 route replace default dev %i table 51888; ip -4 rule add fwmark 51888 lookup 51888 2>/dev/null || true; ip -4 rule add oif %i lookup 51888 2>/dev/null || true\nPostDown = ip -4 rule del fwmark 51888 lookup 51888 2>/dev/null || true; ip -4 rule del oif %i lookup 51888 2>/dev/null || true; ip -4 route del default dev %i table 51888 2>/dev/null || true' "$WGCF_DIR/wgcf-profile.conf"
+  fi
   sed -i "s|^Endpoint = .*|Endpoint = ${WARP_ENDPOINT_V4}|" "$WGCF_DIR/wgcf-profile.conf"
   sed -i 's|^AllowedIPs = .*|AllowedIPs = 0.0.0.0/0|' "$WGCF_DIR/wgcf-profile.conf"
   if ! grep -q '^PersistentKeepalive = 25' "$WGCF_DIR/wgcf-profile.conf"; then
@@ -304,13 +307,15 @@ fi
 
 echo "WireGuard недоступен в ядре — переключение на fallback-режим cloudflare-warp (SOCKS5 127.0.0.1:40000)..."
 if ! command -v warp-cli >/dev/null 2>&1; then
-  if command -v apt-get >/dev/null 2>&1 && command -v lsb_release >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
     apt-get update -qq >/dev/null 2>&1 || true
     apt-get install -y -qq curl gpg lsb-release >/dev/null 2>&1 || true
-    curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg 2>/dev/null || true
-    echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null 2>&1 || true
-    apt-get update -qq >/dev/null 2>&1 || true
-    apt-get install -y -qq cloudflare-warp >/dev/null 2>&1 || true
+    if command -v lsb_release >/dev/null 2>&1; then
+      curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg 2>/dev/null || true
+      echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null 2>&1 || true
+      apt-get update -qq >/dev/null 2>&1 || true
+      apt-get install -y -qq cloudflare-warp >/dev/null 2>&1 || true
+    fi
   fi
 fi
 

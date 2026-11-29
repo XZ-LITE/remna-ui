@@ -723,3 +723,16 @@ func TestCreateNodeInPanel_CustomInboundPort(t *testing.T) {
 		t.Errorf("expected host port 8443, got %d", hostPort)
 	}
 }
+
+func TestAddInboundToSquad_GetSquadsError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"message":"internal error"}`))
+	}))
+	defer server.Close()
+
+	err := AddInboundToSquad(server.URL, "token", "squad-123", "inb-123")
+	if err == nil {
+		t.Fatalf("expected error when GetInternalSquads fails")
+	}
+}

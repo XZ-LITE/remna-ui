@@ -765,7 +765,7 @@ func GetServerStatus(server types.SavedServer, password string) types.ServerStat
 		cmd = `grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"'; echo "` + telemetryDelimiter + `"; free -m | awk '/^Mem:/{print $3 "|" $2}'; echo "` + telemetryDelimiter + `"; df -h / | awk 'NR==2{print $3 "|" $2 "|" $5}'; echo "` + telemetryDelimiter + `"; uptime -p 2>/dev/null || uptime; echo "` + telemetryDelimiter + `"; docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' 2>/dev/null || true; echo "` + telemetryDelimiter + `"; sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown"; echo "` + telemetryDelimiter + `"; [ -f /etc/docker/daemon.json ] && grep -q "registry-mirrors" /etc/docker/daemon.json && echo "yes" || echo "no"; echo "` + telemetryDelimiter + `"; echo ""; echo "` + telemetryDelimiter + `"; echo "0"; echo "` + telemetryDelimiter + `"; echo "0"; echo "` + telemetryDelimiter + `"; ` + warpStatusProbeCmd + `; echo "` + telemetryDelimiter + `"; echo "no"; echo "` + telemetryDelimiter + `"; awk '/^cpu /{t=$2+$3+$4+$5+$6+$7+$8+$9+$10; if(t>0) printf "%.1f", ($9*100)/t}' /proc/stat 2>/dev/null || echo "0.0"`
 	} else {
 		// Comprehensive interrogation for Master Panel VPS (includes Postgres DB, Backups, and Valkey Sockets)
-		cmd = `grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"'; echo "` + telemetryDelimiter + `"; free -m | awk '/^Mem:/{print $3 "|" $2}'; echo "` + telemetryDelimiter + `"; df -h / | awk 'NR==2{print $3 "|" $2 "|" $5}'; echo "` + telemetryDelimiter + `"; uptime -p 2>/dev/null || uptime; echo "` + telemetryDelimiter + `"; docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' 2>/dev/null || true; echo "` + telemetryDelimiter + `"; sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown"; echo "` + telemetryDelimiter + `"; [ -f /etc/docker/daemon.json ] && grep -q "registry-mirrors" /etc/docker/daemon.json && echo "yes" || echo "no"; echo "` + telemetryDelimiter + `"; ls -lh /opt/remnawave/backups/*.tar.gz 2>/dev/null | awk '{print $9 "|" $5 "|" $6 " " $7 " " $8}' || true; echo "` + telemetryDelimiter + `"; docker exec -u postgres remnawave-db psql -U postgres -d postgres -t -A -c "SELECT COALESCE((SELECT count(*) FROM node_plugin np JOIN nodes n ON n.active_plugin_uuid = np.uuid WHERE (np.plugin_config->'torrentBlocker'->>'enabled')::boolean = true), 0) || '|' || (SELECT count(*) FROM nodes);" 2>/dev/null || echo "0|0"; echo "` + telemetryDelimiter + `"; echo ""; echo "` + telemetryDelimiter + `"; ` + warpStatusProbeCmd + `; echo "` + telemetryDelimiter + `"; ([ -f /opt/remnawave/panel/docker-compose.yml ] && grep -q "shm_size: 512mb" /opt/remnawave/panel/docker-compose.yml && grep -q "valkey.sock" /opt/remnawave/panel/docker-compose.yml && echo "yes") || ([ -f /opt/remnawave/docker-compose.yml ] && grep -q "shm_size: 512mb" /opt/remnawave/docker-compose.yml && grep -q "valkey.sock" /opt/remnawave/docker-compose.yml && echo "yes") || echo "no"; echo "` + telemetryDelimiter + `"; awk '/^cpu /{t=$2+$3+$4+$5+$6+$7+$8+$9+$10; if(t>0) printf "%.1f", ($9*100)/t}' /proc/stat 2>/dev/null || echo "0.0"`
+		cmd = `grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"'; echo "` + telemetryDelimiter + `"; free -m | awk '/^Mem:/{print $3 "|" $2}'; echo "` + telemetryDelimiter + `"; df -h / | awk 'NR==2{print $3 "|" $2 "|" $5}'; echo "` + telemetryDelimiter + `"; uptime -p 2>/dev/null || uptime; echo "` + telemetryDelimiter + `"; docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' 2>/dev/null || true; echo "` + telemetryDelimiter + `"; sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown"; echo "` + telemetryDelimiter + `"; [ -f /etc/docker/daemon.json ] && grep -q "registry-mirrors" /etc/docker/daemon.json && echo "yes" || echo "no"; echo "` + telemetryDelimiter + `"; ls -lh /opt/remnawave/backups/*.tar.gz 2>/dev/null | awk '{print $9 "|" $5 "|" $6 " " $7 " " $8}' || true; echo "` + telemetryDelimiter + `"; DB_U="postgres"; DB_N="postgres"; for ef in /opt/remnawave/panel/.env /opt/remnawave/.env /opt/remnawave/root.env; do if [ -f "$ef" ]; then u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$ef" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'\'' \r'); n=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$ef" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'\'' \r'); [ -n "$u" ] && DB_U="$u"; [ -n "$n" ] && DB_N="$n"; break; fi; done; docker exec -u postgres remnawave-db psql -U "$DB_U" -d "$DB_N" -t -A -c "SELECT COALESCE((SELECT count(*) FROM node_plugin np JOIN nodes n ON n.active_plugin_uuid = np.uuid WHERE (np.plugin_config->'torrentBlocker'->>'enabled')::boolean = true), 0) || '|' || (SELECT count(*) FROM nodes);" 2>/dev/null || echo "0|0"; echo "` + telemetryDelimiter + `"; echo ""; echo "` + telemetryDelimiter + `"; ` + warpStatusProbeCmd + `; echo "` + telemetryDelimiter + `"; ([ -f /opt/remnawave/panel/docker-compose.yml ] && grep -q "shm_size: 512mb" /opt/remnawave/panel/docker-compose.yml && grep -q "valkey.sock" /opt/remnawave/panel/docker-compose.yml && echo "yes") || ([ -f /opt/remnawave/docker-compose.yml ] && grep -q "shm_size: 512mb" /opt/remnawave/docker-compose.yml && grep -q "valkey.sock" /opt/remnawave/docker-compose.yml && echo "yes") || echo "no"; echo "` + telemetryDelimiter + `"; awk '/^cpu /{t=$2+$3+$4+$5+$6+$7+$8+$9+$10; if(t>0) printf "%.1f", ($9*100)/t}' /proc/stat 2>/dev/null || echo "0.0"`
 	}
 
 	out, err := session.Output(cmd)
@@ -948,8 +948,9 @@ func GetServerStatus(server types.SavedServer, password string) types.ServerStat
 	if len(parts) >= 10 {
 		col9 = parts[9]
 	}
-	antiAbuseActive, hasNodeInDB := parseMasterCounts(col8, col9)
-	nodePresent := hasNodeContainer || hasNodeInDB
+	antiAbuseActive, _ := parseMasterCounts(col8, col9)
+	// NodePresent tracks whether remnanode actually exists on this host (not remote nodes in DB)
+	nodePresent := hasNodeContainer
 
 
 
@@ -1110,6 +1111,10 @@ cd /opt/remnawave/panel 2>/dev/null && docker compose restart || true
 cd /opt/remnawave/nginx 2>/dev/null && docker compose restart || true
 cd /opt/remnawave/caddy 2>/dev/null && docker compose restart || true
 cd /opt/remnawave/decoy 2>/dev/null && docker compose restart || true
+cd /opt/remnawave/selfsteal 2>/dev/null && docker compose restart || true
+if [ -f /opt/remnawave/docker-compose.yml ]; then
+  cd /opt/remnawave && docker compose restart || true
+fi
 `
 
 	out, err := session.CombinedOutput(cmd)
@@ -1235,8 +1240,8 @@ fi
 
 DB_PASS_ESC=$(printf '%s' "$DB_PASS" | sed "s/'/''/g")
 
-docker exec remnawave-db psql -U postgres -d postgres -c "ALTER USER \"$DB_USER\" WITH PASSWORD '$DB_PASS_ESC';" 2>/dev/null || \
-docker exec remnawave-db psql -U postgres -d postgres -c "ALTER USER postgres WITH PASSWORD '$DB_PASS_ESC';" 2>/dev/null || true
+docker exec -u postgres remnawave-db psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d postgres -c "ALTER USER \"$DB_USER\" WITH PASSWORD '$DB_PASS_ESC';" 2>/dev/null || \
+docker exec -u postgres remnawave-db psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c "ALTER USER postgres WITH PASSWORD '$DB_PASS_ESC';"
 
 cd "$COMPOSE_DIR" && docker compose restart remnawave 2>/dev/null || docker restart remnawave 2>/dev/null || true
 
@@ -1445,6 +1450,7 @@ if [ -f /opt/remnawave/docker-compose.yml ] && grep -q 'remnanode:' /opt/remnawa
   EXTRACTED_KEY=$(echo "$COMPOSE_CONTENT" | grep -oE 'SECRET_KEY=.*|SECRET_KEY:.*' | head -n1 | cut -d= -f2- | cut -d: -f2- | tr -d '"'\'' \r\n' || true)
   if [ -n "$EXTRACTED_KEY" ]; then
     sed -i "s|^SECRET_KEY=.*|SECRET_KEY=${EXTRACTED_KEY}|g" /opt/remnawave/.env 2>/dev/null || true
+    sed -i "s|SECRET_KEY=.*|SECRET_KEY=${EXTRACTED_KEY}|g" /opt/remnawave/docker-compose.yml 2>/dev/null || true
     sed -i "s|SECRET_KEY:.*|SECRET_KEY: \"${EXTRACTED_KEY}\"|g" /opt/remnawave/docker-compose.yml 2>/dev/null || true
   fi
   cd /opt/remnawave && docker compose up -d remnanode
@@ -1615,12 +1621,15 @@ TEMP_DIR=$(mktemp -d)
 # 1. Parse DB credentials and database name from .env if present (panel/ or root All-in-One)
 DB_USER="postgres"
 DB_NAME="postgres"
+DB_PASS=""
 for env_f in /opt/remnawave/panel/.env /opt/remnawave/.env; do
   if [ -f "$env_f" ]; then
-    u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"\x27 ' || true)
+    u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\'' \r' || true)
     [ -n "$u" ] && DB_USER="$u"
-    d=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"\x27 ' || true)
+    d=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\'' \r' || true)
     [ -n "$d" ] && DB_NAME="$d"
+    p=$(grep -E '^(POSTGRES_PASSWORD|DB_PASSWORD)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\''\r\n' || true)
+    [ -n "$p" ] && DB_PASS="$p"
     break
   fi
 done
@@ -1629,13 +1638,13 @@ done
 HAS_DUMP="no"
 if docker ps --format '{{.Names}}' | grep -q 'remnawave-db'; then
   # Check if database exists, fallback to postgres
-  if ! docker exec -u "$DB_USER" remnawave-db psql -U "$DB_USER" -lqt 2>/dev/null | cut -d \| -f 1 | grep -qw "$DB_NAME"; then
+  if ! docker exec -u postgres -e PGPASSWORD="$DB_PASS" remnawave-db psql -U "$DB_USER" -d postgres -lqt 2>/dev/null | cut -d \| -f 1 | grep -qw "$DB_NAME"; then
     DB_NAME="postgres"
   fi
 
-  if docker exec -i remnawave-db pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner --no-privileges -F c -Z 9 > "$TEMP_DIR/remnawave.dump" 2>"$TEMP_DIR/dump.err"; then
+  if docker exec -i -u postgres -e PGPASSWORD="$DB_PASS" remnawave-db pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner --no-privileges -F c -Z 9 > "$TEMP_DIR/remnawave.dump" 2>"$TEMP_DIR/dump.err"; then
     # Verify TOC integrity of the custom dump via stdin (dump resides on host, not inside container)
-    if docker exec -i remnawave-db pg_restore -l < "$TEMP_DIR/remnawave.dump" >/dev/null 2>&1; then
+    if docker exec -i -u postgres remnawave-db pg_restore -l < "$TEMP_DIR/remnawave.dump" >/dev/null 2>&1; then
       HAS_DUMP="yes"
     else
       echo "ERR_INTEGRITY: Ошибка валидации дампа PostgreSQL (pg_restore -l завершился сбоем)." >&2
@@ -1645,8 +1654,13 @@ if docker ps --format '{{.Names}}' | grep -q 'remnawave-db'; then
     fi
   else
     # Fallback to plain pg_dump if -F c somehow failed
-    if docker exec -i remnawave-db pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner --no-privileges > "$TEMP_DIR/database.sql" 2>/dev/null; then
+    if docker exec -i -u postgres -e PGPASSWORD="$DB_PASS" remnawave-db pg_dump -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner --no-privileges > "$TEMP_DIR/database.sql" 2>"$TEMP_DIR/dump.err"; then
       HAS_DUMP="yes"
+    else
+      echo "ERR_PG_DUMP: Не удалось создать дамп PostgreSQL." >&2
+      cat "$TEMP_DIR/dump.err" >&2
+      rm -rf "$TEMP_DIR"
+      exit 1
     fi
   fi
 fi
@@ -1655,6 +1669,14 @@ fi
 mkdir -p "$TEMP_DIR/configs"
 [ -f /opt/remnawave/.env ] && cp -rf /opt/remnawave/.env "$TEMP_DIR/configs/root.env" || true
 [ -f /opt/remnawave/docker-compose.yml ] && cp -rf /opt/remnawave/docker-compose.yml "$TEMP_DIR/configs/root-compose.yml" || true
+[ -f /opt/remnawave/nginx.conf ] && cp -rf /opt/remnawave/nginx.conf "$TEMP_DIR/configs/root-nginx.conf" || true
+[ -f /opt/remnawave/token ] && cp -rf /opt/remnawave/token "$TEMP_DIR/configs/root.token" || true
+[ -f /opt/remnawave/credentials.txt ] && cp -rf /opt/remnawave/credentials.txt "$TEMP_DIR/configs/credentials.txt" || true
+if [ -d /opt/remnawave/ssl ]; then
+  mkdir -p "$TEMP_DIR/configs/ssl"
+  cp -rf /opt/remnawave/ssl/* "$TEMP_DIR/configs/ssl/" 2>/dev/null || true
+fi
+[ -f /opt/remnawave/subscription/.env ] && cp -rf /opt/remnawave/subscription/.env "$TEMP_DIR/configs/sub.env" || true
 [ -f /opt/remnawave/panel/.env ] && cp -rf /opt/remnawave/panel/.env "$TEMP_DIR/configs/panel.env" || true
 [ -f /opt/remnawave/panel/docker-compose.yml ] && cp -rf /opt/remnawave/panel/docker-compose.yml "$TEMP_DIR/configs/panel-compose.yml" || true
 [ -f /opt/remnawave/node/docker-compose.yml ] && cp -rf /opt/remnawave/node/docker-compose.yml "$TEMP_DIR/configs/node-compose.yml" || true
@@ -2344,16 +2366,19 @@ if [ "$DO_SAFETY" = "yes" ]; then
   if docker ps --format '{{.Names}}' | grep -q 'remnawave-db'; then
     CURR_USER="postgres"
     CURR_DB="postgres"
+    CURR_PASS=""
     for env_f in /opt/remnawave/panel/.env /opt/remnawave/.env; do
       if [ -f "$env_f" ]; then
-        u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"\x27 ' || true)
+        u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\'' \r' || true)
         [ -n "$u" ] && CURR_USER="$u"
-        d=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"\x27 ' || true)
+        d=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\'' \r' || true)
         [ -n "$d" ] && CURR_DB="$d"
+        p=$(grep -E '^(POSTGRES_PASSWORD|DB_PASSWORD)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\''\r\n' || true)
+        [ -n "$p" ] && CURR_PASS="$p"
         break
       fi
     done
-    docker exec -i remnawave-db pg_dump -U "$CURR_USER" -d "$CURR_DB" --clean --if-exists --no-owner --no-privileges -F c -Z 9 > "$SAFETY_DIR/remnawave.dump" 2>/dev/null || true
+    docker exec -i -u postgres -e PGPASSWORD="$CURR_PASS" remnawave-db pg_dump -U "$CURR_USER" -d "$CURR_DB" --clean --if-exists --no-owner --no-privileges -F c -Z 9 > "$SAFETY_DIR/remnawave.dump" 2>/dev/null || true
   fi
 
   tar -czf "/opt/remnawave/backups/$SAFETY_NAME" -C "$SAFETY_DIR" . 2>/dev/null || true
@@ -2367,9 +2392,14 @@ tar -xzf "$RESTORE_FILE" -C "$TEMP_DIR"
 # 2. Restore Configuration Files & Uploads (if scope is 'all' or 'configs_only')
 if [ "$SCOPE" = "all" ] || [ "$SCOPE" = "configs_only" ]; then
   if [ -d "$TEMP_DIR/configs" ]; then
-    mkdir -p /opt/remnawave/panel /opt/remnawave/node /opt/remnawave/nginx /opt/remnawave/caddy
+    mkdir -p /opt/remnawave/panel /opt/remnawave/node /opt/remnawave/nginx /opt/remnawave/caddy /opt/remnawave/subscription /opt/remnawave/ssl
     [ -f "$TEMP_DIR/configs/root.env" ] && cp -f "$TEMP_DIR/configs/root.env" /opt/remnawave/.env || true
     [ -f "$TEMP_DIR/configs/root-compose.yml" ] && cp -f "$TEMP_DIR/configs/root-compose.yml" /opt/remnawave/docker-compose.yml || true
+    [ -f "$TEMP_DIR/configs/root-nginx.conf" ] && cp -f "$TEMP_DIR/configs/root-nginx.conf" /opt/remnawave/nginx.conf || true
+    [ -f "$TEMP_DIR/configs/root.token" ] && cp -f "$TEMP_DIR/configs/root.token" /opt/remnawave/token && chmod 600 /opt/remnawave/token || true
+    [ -f "$TEMP_DIR/configs/credentials.txt" ] && cp -f "$TEMP_DIR/configs/credentials.txt" /opt/remnawave/credentials.txt && chmod 600 /opt/remnawave/credentials.txt || true
+    [ -d "$TEMP_DIR/configs/ssl" ] && cp -rf "$TEMP_DIR/configs/ssl"/* /opt/remnawave/ssl/ 2>/dev/null || true
+    [ -f "$TEMP_DIR/configs/sub.env" ] && cp -f "$TEMP_DIR/configs/sub.env" /opt/remnawave/subscription/.env || true
     [ -f "$TEMP_DIR/configs/panel.env" ] && cp -f "$TEMP_DIR/configs/panel.env" /opt/remnawave/panel/.env || true
     [ -f "$TEMP_DIR/configs/panel-compose.yml" ] && cp -f "$TEMP_DIR/configs/panel-compose.yml" /opt/remnawave/panel/docker-compose.yml || true
     [ -f "$TEMP_DIR/configs/node-compose.yml" ] && cp -f "$TEMP_DIR/configs/node-compose.yml" /opt/remnawave/node/docker-compose.yml || true
@@ -2389,8 +2419,13 @@ if [ "$SCOPE" = "all" ] || [ "$SCOPE" = "configs_only" ]; then
   fi
 
   if [ -d "$TEMP_DIR/uploads" ]; then
-    mkdir -p /opt/remnawave/uploads
-    cp -rf "$TEMP_DIR/uploads"/* /opt/remnawave/uploads/ 2>/dev/null || true
+    if [ -f /opt/remnawave/panel/docker-compose.yml ]; then
+      mkdir -p /opt/remnawave/panel/uploads
+      cp -rf "$TEMP_DIR/uploads"/* /opt/remnawave/panel/uploads/ 2>/dev/null || true
+    else
+      mkdir -p /opt/remnawave/uploads
+      cp -rf "$TEMP_DIR/uploads"/* /opt/remnawave/uploads/ 2>/dev/null || true
+    fi
   fi
 fi
 
@@ -2409,12 +2444,15 @@ if [ "$SCOPE" = "all" ] || [ "$SCOPE" = "db_only" ]; then
   if [ -n "$DUMP_FILE" ]; then
     TARGET_DB_USER="postgres"
     TARGET_DB_NAME="postgres"
+    TARGET_DB_PASS=""
     for env_f in /opt/remnawave/panel/.env /opt/remnawave/.env; do
       if [ -f "$env_f" ]; then
-        u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"\x27 ' || true)
+        u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\'' \r' || true)
         [ -n "$u" ] && TARGET_DB_USER="$u"
-        d=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"\x27 ' || true)
+        d=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\'' \r' || true)
         [ -n "$d" ] && TARGET_DB_NAME="$d"
+        p=$(grep -E '^(POSTGRES_PASSWORD|DB_PASSWORD)=' "$env_f" | head -1 | cut -d'=' -f2- | tr -d '"'\''\r\n' || true)
+        [ -n "$p" ] && TARGET_DB_PASS="$p"
         break
       fi
     done
@@ -2434,26 +2472,31 @@ if [ "$SCOPE" = "all" ] || [ "$SCOPE" = "db_only" ]; then
       # Wait for PostgreSQL to become ready
       READY=false
       for i in $(seq 1 30); do
-        if docker exec remnawave-db pg_isready -U "$TARGET_DB_USER" >/dev/null 2>&1; then
+        if docker exec -u postgres remnawave-db pg_isready -U "$TARGET_DB_USER" >/dev/null 2>&1; then
           READY=true
           break
         fi
         sleep 1
       done
 
-      if [ "$READY" = "true" ]; then
-        # Terminate active client connections
-        docker exec -i remnawave-db psql -U "$TARGET_DB_USER" -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$TARGET_DB_NAME' AND pid <> pg_backend_pid();" 2>/dev/null || true
+      if [ "$READY" != "true" ]; then
+        echo "PostgreSQL не запустился вовремя для восстановления." >&2
+        rm -rf "$TEMP_DIR"
+        exit 1
+      fi
 
-        # Recreate clean database
-        docker exec -i remnawave-db psql -U "$TARGET_DB_USER" -d postgres -c "DROP DATABASE IF EXISTS \"$TARGET_DB_NAME\"; CREATE DATABASE \"$TARGET_DB_NAME\" OWNER \"$TARGET_DB_USER\";" 2>/dev/null || true
+      # Terminate active client connections via template1 so even DB_NAME=postgres can be cleanly recreated
+      docker exec -i -u postgres -e PGPASSWORD="$TARGET_DB_PASS" remnawave-db psql -U "$TARGET_DB_USER" -d template1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$TARGET_DB_NAME' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
 
-        # Import dump
-        if [ "$IS_CUSTOM" = "yes" ]; then
-          docker exec -i remnawave-db pg_restore -U "$TARGET_DB_USER" -d "$TARGET_DB_NAME" --no-owner --no-privileges -v < "$DUMP_FILE" 2>/dev/null || true
-        else
-          docker exec -i remnawave-db psql -U "$TARGET_DB_USER" -d "$TARGET_DB_NAME" < "$DUMP_FILE" 2>/dev/null || true
-        fi
+      # Recreate clean database via template1
+      docker exec -i -u postgres -e PGPASSWORD="$TARGET_DB_PASS" remnawave-db psql -v ON_ERROR_STOP=1 -U "$TARGET_DB_USER" -d template1 -c "DROP DATABASE IF EXISTS \"$TARGET_DB_NAME\";"
+      docker exec -i -u postgres -e PGPASSWORD="$TARGET_DB_PASS" remnawave-db psql -v ON_ERROR_STOP=1 -U "$TARGET_DB_USER" -d template1 -c "CREATE DATABASE \"$TARGET_DB_NAME\" OWNER \"$TARGET_DB_USER\";"
+
+      # Import dump without swallowing errors
+      if [ "$IS_CUSTOM" = "yes" ]; then
+        docker exec -i -u postgres -e PGPASSWORD="$TARGET_DB_PASS" remnawave-db pg_restore -U "$TARGET_DB_USER" -d "$TARGET_DB_NAME" --no-owner --no-privileges --clean --if-exists < "$DUMP_FILE"
+      else
+        docker exec -i -u postgres -e PGPASSWORD="$TARGET_DB_PASS" remnawave-db psql -v ON_ERROR_STOP=1 -U "$TARGET_DB_USER" -d "$TARGET_DB_NAME" < "$DUMP_FILE"
       fi
     fi
   fi

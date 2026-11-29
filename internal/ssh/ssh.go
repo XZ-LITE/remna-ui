@@ -752,24 +752,44 @@ docker compose -f %s/panel/docker-compose.yml logs --tail=15 remnawave || true
 		}
 
 		if adminMode != "manual" {
+			// Check existing credentials.txt on remote before generating script so Go return result stays in sync
+			if credSess, credErr := client.NewSession(); credErr == nil {
+				if credOut, errRead := credSess.Output(fmt.Sprintf("cat %s/credentials.txt 2>/dev/null || true", targetDir)); errRead == nil && len(credOut) > 0 {
+					for _, ln := range strings.Split(string(credOut), "\n") {
+						ln = strings.TrimRight(ln, "\r\n")
+						if strings.HasPrefix(ln, "ADMIN_USERNAME=") {
+							if v := strings.TrimPrefix(ln, "ADMIN_USERNAME="); v != "" {
+								classicAdminUser = v
+							}
+						} else if strings.HasPrefix(ln, "ADMIN_PASSWORD=") {
+							if v := strings.TrimPrefix(ln, "ADMIN_PASSWORD="); v != "" {
+								classicAdminPass = v
+							}
+						}
+					}
+				}
+				credSess.Close()
+			}
+			adminUserB64 := base64.StdEncoding.EncodeToString([]byte(classicAdminUser))
+			adminPassB64 := base64.StdEncoding.EncodeToString([]byte(classicAdminPass))
 			adminSetupScript := fmt.Sprintf(`
 which jq >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq jq >/dev/null 2>&1 || true)
 API_BASE="http://127.0.0.1:3000"
 TARGET_DIR="%s"
-ADMIN_USER="%s"
-ADMIN_PASS="%s"
+ADMIN_USER=$(printf '%%s' '%s' | base64 -d)
+ADMIN_PASS=$(printf '%%s' '%s' | base64 -d)
 
 # Check if credentials already exist from a previous install
 if [ -f "${TARGET_DIR}/credentials.txt" ]; then
-  SAVED_PASS=$(grep '^ADMIN_PASSWORD=' "${TARGET_DIR}/credentials.txt" | cut -d= -f2- | tr -d '\r\n[:space:]')
-  if [ -n "$SAVED_PASS" ]; then
-    ADMIN_PASS="$SAVED_PASS"
-  fi
+  SAVED_USER=$(grep '^ADMIN_USERNAME=' "${TARGET_DIR}/credentials.txt" | head -n1 | cut -d= -f2- | tr -d '\r\n')
+  [ -n "$SAVED_USER" ] && ADMIN_USER="$SAVED_USER"
+  SAVED_PASS=$(grep '^ADMIN_PASSWORD=' "${TARGET_DIR}/credentials.txt" | head -n1 | cut -d= -f2- | tr -d '\r\n')
+  [ -n "$SAVED_PASS" ] && ADMIN_PASS="$SAVED_PASS"
 elif [ -f "${TARGET_DIR}/panel/.env" ]; then
-  SAVED_PASS=$(grep '^ADMIN_PASSWORD=' "${TARGET_DIR}/panel/.env" | cut -d= -f2- | tr -d '\r\n[:space:]')
-  if [ -n "$SAVED_PASS" ]; then
-    ADMIN_PASS="$SAVED_PASS"
-  fi
+  SAVED_USER=$(grep '^ADMIN_USERNAME=' "${TARGET_DIR}/panel/.env" | head -n1 | cut -d= -f2- | tr -d '\r\n')
+  [ -n "$SAVED_USER" ] && ADMIN_USER="$SAVED_USER"
+  SAVED_PASS=$(grep '^ADMIN_PASSWORD=' "${TARGET_DIR}/panel/.env" | head -n1 | cut -d= -f2- | tr -d '\r\n')
+  [ -n "$SAVED_PASS" ] && ADMIN_PASS="$SAVED_PASS"
 fi
 
 # Multi-fallback JSON parser helper (jq -> python3 -> grep/sed)
@@ -904,7 +924,7 @@ if [ -n "$TOKEN" ] && [ "$TOKEN" != "null" ]; then
     fi
   fi
 fi
-`, targetDir, classicAdminUser, classicAdminPass, hasSub)
+`, targetDir, adminUserB64, adminPassB64, hasSub)
 			if err := runRemoteCmd("Регистрация администратора и выпуск токенов API", adminSetupScript); err != nil {
 				return nil, err
 			}
@@ -1104,6 +1124,27 @@ else
   SERVER_NAME="${DOMAIN:-_}"
 fi
 
+HAS_DOCKER_PROXY="%t"
+if [ "$HAS_DOCKER_PROXY" = "true" ]; then
+cat << NGINX_CONF > /etc/nginx/sites-available/decoy
+server {
+    listen 127.0.0.1:$FALLBACK_PORT ssl;
+    server_name $SERVER_NAME;
+
+    ssl_certificate $SSL_CERT;
+    ssl_certificate_key $SSL_KEY;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+
+    root $DECOY_ROOT;
+    index index.html;
+
+    location / {
+        try_files \$uri \$uri/ =404;
+    }
+}
+NGINX_CONF
+else
 cat << NGINX_CONF > /etc/nginx/sites-available/decoy
 server {
     listen 80 default_server;
@@ -1136,19 +1177,21 @@ server {
     }
 }
 NGINX_CONF
+fi
 
 rm -f /etc/nginx/sites-enabled/default
 ln -sf /etc/nginx/sites-available/decoy /etc/nginx/sites-enabled/decoy
-nginx -t >/dev/null 2>&1 && (systemctl reload nginx || systemctl restart nginx)
+nginx -t && (systemctl reload nginx || systemctl restart nginx)
 systemctl enable nginx >/dev/null 2>&1 || true
 
 HTTP_CODE=$(curl -k -s -o /dev/null -w "%%{http_code}" https://127.0.0.1:$FALLBACK_PORT || echo "000")
 echo "Decoy HTTP Status: $HTTP_CODE"
 `
-			decoyScript := fmt.Sprintf(decoyTemplateRaw, cleanDecoyDomain, plan.SshHost)
+			decoyScript := fmt.Sprintf(decoyTemplateRaw, cleanDecoyDomain, plan.SshHost, hasProxy)
 			decoyScript = strings.Replace(decoyScript, "__DECOY_CONTENT_SCRIPT__", decoyContentScript, 1)
-			_ = runRemoteCmd("Установка Nginx SelfSteal Decoy (:8444)", decoyScript)
-			if cleanDecoyDomain != "" {
+			if err := runRemoteCmd("Установка Nginx SelfSteal Decoy (:8444)", decoyScript); err != nil {
+				emitLog("warn", fmt.Sprintf("Предупреждение при запуске Nginx SelfSteal Decoy: %v", err))
+			} else if cleanDecoyDomain != "" {
 				emitLog("success", fmt.Sprintf("SelfSteal Decoy-сайт запущен на 127.0.0.1:8444 для домена %s!", cleanDecoyDomain))
 			} else {
 				emitLog("success", "SelfSteal Decoy-сайт запущен на 127.0.0.1:8444!")
@@ -1468,6 +1511,27 @@ fi
 	}
 
 	// 6. Zero-Touch Autopilot Execution
+	if adminMode != "manual" {
+		if credSess, credErr := client.NewSession(); credErr == nil {
+			if credOut, errRead := credSess.Output(fmt.Sprintf("cat %s/credentials.txt 2>/dev/null || true", targetDir)); errRead == nil && len(credOut) > 0 {
+				for _, ln := range strings.Split(string(credOut), "\n") {
+					ln = strings.TrimRight(ln, "\r\n")
+					if strings.HasPrefix(ln, "ADMIN_USERNAME=") {
+						if v := strings.TrimPrefix(ln, "ADMIN_USERNAME="); v != "" {
+							superAdminUser = v
+						}
+					} else if strings.HasPrefix(ln, "ADMIN_PASSWORD=") {
+						if v := strings.TrimPrefix(ln, "ADMIN_PASSWORD="); v != "" {
+							superAdminPass = v
+						}
+					}
+				}
+			}
+			credSess.Close()
+		}
+	}
+	superAdminUserB64 := base64.StdEncoding.EncodeToString([]byte(superAdminUser))
+	superAdminPassB64 := base64.StdEncoding.EncodeToString([]byte(superAdminPass))
 	emitLog("step", "Запуск Zero-Touch Autopilot (автоматическая привязка ноды, профиля и подписок)...")
 	autopilotScript := fmt.Sprintf(`
 set -e
@@ -1475,8 +1539,8 @@ which jq >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq jq >/d
 
 API_BASE="http://127.0.0.1:3000"
 ADMIN_MODE="%s"
-SUPERADMIN_USER="%s"
-SUPERADMIN_PASS="%s"
+SUPERADMIN_USER=$(printf '%%s' '%s' | base64 -d)
+SUPERADMIN_PASS=$(printf '%%s' '%s' | base64 -d)
 DECOY_DOMAIN="%s"
 TARGET_DIR="%s"
 TORRENT_BLOCK="%t"
@@ -1507,10 +1571,10 @@ extract_token() {
 
 # Preserve credentials if already exist
 if [ -f "${TARGET_DIR}/credentials.txt" ]; then
-  SAVED_PASS=$(grep '^ADMIN_PASSWORD=' "${TARGET_DIR}/credentials.txt" | cut -d= -f2- | tr -d '\r\n[:space:]')
-  if [ -n "$SAVED_PASS" ]; then
-    SUPERADMIN_PASS="$SAVED_PASS"
-  fi
+  SAVED_USER=$(grep '^ADMIN_USERNAME=' "${TARGET_DIR}/credentials.txt" | head -n1 | cut -d= -f2- | tr -d '\r\n')
+  [ -n "$SAVED_USER" ] && SUPERADMIN_USER="$SAVED_USER"
+  SAVED_PASS=$(grep '^ADMIN_PASSWORD=' "${TARGET_DIR}/credentials.txt" | head -n1 | cut -d= -f2- | tr -d '\r\n')
+  [ -n "$SAVED_PASS" ] && SUPERADMIN_PASS="$SAVED_PASS"
 fi
 
 echo "Ожидание готовности API Remnawave (до 3 минут)..."
@@ -1643,7 +1707,7 @@ if [ "$SPAM_BLOCK" = "true" ]; then
 fi
 RULES="${RULES}"']'
 
-PROFILE_PAYLOAD=$(jq -n   --arg name "Stealth Reality (eGames)"   --arg domain "${DECOY_DOMAIN}"   --arg privkey "${PRIVKEY}"   --arg shortid "${SHORT_ID}"   --argjson rules "${RULES}"   '{
+PROFILE_PAYLOAD=$(jq -n   --arg name "Stealth Reality eGames"   --arg domain "${DECOY_DOMAIN}"   --arg privkey "${PRIVKEY}"   --arg shortid "${SHORT_ID}"   --argjson rules "${RULES}"   '{
     name: $name,
     config: {
       log: { loglevel: "warning" },
@@ -1674,15 +1738,33 @@ PROFILE_PAYLOAD=$(jq -n   --arg name "Stealth Reality (eGames)"   --arg domain "
     }
   }')
 
-PROF_RES=$(curl -s -X POST "${API_BASE}/api/config-profiles"   -H "Authorization: Bearer ${TOKEN}"   -H "Content-Type: application/json"   -d "${PROFILE_PAYLOAD}")
+# Delete existing matching profiles on redeploy before creating fresh Stealth Reality profile
+for old_uuid in $(echo "$DEF_PROFILES" | jq -r '.response.configProfiles[]?.uuid // .response[]?.uuid // empty' 2>/dev/null); do
+  if [ -n "$old_uuid" ] && [ "$old_uuid" != "null" ]; then
+    curl -s -X DELETE "${API_BASE}/api/config-profiles/${old_uuid}" -H "Authorization: Bearer ${TOKEN}" >/dev/null 2>&1 || true
+  fi
+done
 
-CONFIG_UUID=$(echo "$PROF_RES" | jq -r '(.response.uuid // .response.configProfile.uuid // empty)')
-INBOUND_UUID=$(echo "$PROF_RES" | jq -r '(.response.inbounds[0].uuid // .response.configProfile.inbounds[0].uuid // empty)')
+PROF_RAW=$(curl -s -w "\n%%{http_code}" -X POST "${API_BASE}/api/config-profiles" -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" -d "${PROFILE_PAYLOAD}")
+PROF_CODE=$(echo "$PROF_RAW" | tail -n1)
+PROF_RES=$(echo "$PROF_RAW" | sed '$d')
 
-if [ -n "$CONFIG_UUID" ] && [ "$CONFIG_UUID" != "null" ]; then
-  echo "Профиль маскировки Stealth Reality успешно создан!"
+CONFIG_UUID=$(echo "$PROF_RES" | jq -r '(.response.uuid // .response.configProfile.uuid // .uuid // empty)')
+INBOUND_UUID=$(echo "$PROF_RES" | jq -r '(.response.inbounds[0].uuid // .response.configProfile.inbounds[0].uuid // .inbounds[0].uuid // empty)')
 
-  NODE_PAYLOAD=$(jq -n     --arg name "Master Node (Stealth 443)"     --arg address "127.0.0.1"     --arg cfgUuid "${CONFIG_UUID}"     --arg inUuid "${INBOUND_UUID}"     '{
+if [ -n "$CONFIG_UUID" ] && [ "$CONFIG_UUID" != "null" ] && { [ -z "$INBOUND_UUID" ] || [ "$INBOUND_UUID" = "null" ]; }; then
+  INB_RES=$(curl -s "${API_BASE}/api/config-profiles/${CONFIG_UUID}/inbounds" -H "Authorization: Bearer ${TOKEN}")
+  INBOUND_UUID=$(echo "$INB_RES" | jq -r '(.response.inbounds[0].uuid // .response[0].uuid // .[0].uuid // empty)')
+fi
+
+if [ "$PROF_CODE" -lt 200 ] || [ "$PROF_CODE" -ge 300 ] || [ -z "$CONFIG_UUID" ] || [ "$CONFIG_UUID" = "null" ]; then
+  echo "Ошибка создания Stealth Reality профиля (HTTP ${PROF_CODE}): ${PROF_RES}"
+  exit 1
+fi
+
+echo "Профиль маскировки Stealth Reality успешно создан!"
+
+  NODE_PAYLOAD=$(jq -n     --arg name "Master Node Stealth 443"     --arg address "host.docker.internal"     --arg cfgUuid "${CONFIG_UUID}"     --arg inUuid "${INBOUND_UUID}"     '{
       name: $name,
       country: "DE",
       countryCode: "DE",
@@ -1691,7 +1773,7 @@ if [ -n "$CONFIG_UUID" ] && [ "$CONFIG_UUID" != "null" ]; then
       trafficMultiplier: 1,
       configProfile: {
         activeConfigProfileUuid: $cfgUuid,
-        activeInbounds: [$inUuid]
+        activeInbounds: (if $inUuid != "" then [$inUuid] else [] end)
       },
       isTrafficTrackingActive: true
     }')
@@ -1736,7 +1818,6 @@ if [ -n "$CONFIG_UUID" ] && [ "$CONFIG_UUID" != "null" ]; then
     fi
     echo "Нода и сквад успешно сконфигурированы!"
   fi
-fi
 
 TOKEN_PAYLOAD=$(jq -n --arg n "subscription-page" '{name:$n, expiresInDays:3650, scopes:["subscription-page-configs:list","subscription-page-configs:get","subscriptions:subpage-config","system:metadata","users:by-username"]}')
 TOKEN_RES=$(curl -s --connect-timeout 10 --max-time 30 -X POST "${API_BASE}/api/tokens" \
@@ -1758,8 +1839,8 @@ cd "${TARGET_DIR}" && docker compose down && docker compose up -d
 echo "Стек успешно запущен в режиме единого порта 443!"
 `,
 		adminMode,
-		superAdminUser,
-		superAdminPass,
+		superAdminUserB64,
+		superAdminPassB64,
 		decoyDomain,
 		targetDir,
 		plan.TorrentBlocker,
@@ -1774,19 +1855,28 @@ echo "Стек успешно запущен в режиме единого по
 	if sshPort <= 0 {
 		sshPort = 22
 	}
-	ufwCmd := fmt.Sprintf(`
+	if plan.UfwSetup {
+		ufwCmd := fmt.Sprintf(`
 which ufw >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq ufw >/dev/null 2>&1 || true)
 if command -v ufw >/dev/null 2>&1; then
   ufw allow 80/tcp >/dev/null 2>&1 || true
   ufw allow 443/tcp >/dev/null 2>&1 || true
   ufw allow %d/tcp >/dev/null 2>&1 || true
   ufw delete allow 2222/tcp 2>/dev/null || true
-  ufw allow from 172.30.0.0/16 to any port 2222 proto tcp >/dev/null 2>&1 || true
+  ufw allow in on docker0 to any port 2222 proto tcp >/dev/null 2>&1 || true
+  ufw allow in on "br-+" to any port 2222 proto tcp >/dev/null 2>&1 || true
+  for sub in $(docker network inspect remnawave-network -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' 2>/dev/null || true); do
+    [ -n "$sub" ] && ufw allow from "$sub" to any port 2222 proto tcp >/dev/null 2>&1 || true
+  done
   ufw --force enable >/dev/null 2>&1 || true
   echo "UFW фаервол настроен: порт 2222 изолирован внутри Docker, порты 80/443/SSH открыты!"
 fi
 `, sshPort)
-	_ = runRemoteCmd("Настройка UFW фаервола и изоляция портов", ufwCmd)
+		_ = runRemoteCmd("Настройка UFW фаервола и изоляция портов", ufwCmd)
+	} else {
+		emitLog("info", "Настройка UFW пропущена (отключено в параметрах), при этом закрываем порт 2222 от внешнего трафика через iptables...")
+		_ = runRemoteCmd("Изоляция внутреннего порта 2222", "iptables -C INPUT -p tcp --dport 2222 ! -i lo -j DROP 2>/dev/null || (iptables -I INPUT -i docker0 -p tcp --dport 2222 -j ACCEPT 2>/dev/null || true; iptables -I INPUT -i br-+ -p tcp --dport 2222 -j ACCEPT 2>/dev/null || true; iptables -A INPUT -p tcp --dport 2222 ! -i lo -j DROP 2>/dev/null || true)")
+	}
 
 	// 8. Result reporting
 	panelURL := fmt.Sprintf("https://%s", panelDomain)

@@ -491,6 +491,7 @@ export function App() {
   const [adminUsername, setAdminUsername] = useState<string>("admin");
   const [adminPassword, setAdminPassword] = useState<string>("");
   const [customPanelIp, setCustomPanelIp] = useState<string>("");
+  const [pendingParentMasterId, setPendingParentMasterId] = useState<string>("");
 
   const [auditModal, setAuditModal] = useState<{
 
@@ -1097,25 +1098,67 @@ export function App() {
         if (secToken && !nodeApiToken) {
           setNodeApiToken(secToken);
         }
+        loadServers(true);
+      } else {
+        loadServers(false);
       }
-      loadServers(true);
     };
     initApp();
   }, []);
 
-  // Global Shortcut Ctrl+L for Quick Vault Lock
+  // Global Shortcuts: Ctrl+L (Lock Vault), Ctrl+R / F5 (Inspect All), Ctrl+N (Add Server)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
         if (vaultStatus?.enabled && vaultStatus?.unlocked) {
           e.preventDefault();
           handleLockVaultAction();
         }
+        return;
+      }
+
+      if (activeTab === "servers" && !confirmModal && !editServerModal && !nodeModal && !vaultUnlockOpen && !vaultSettingsOpen) {
+        if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r") || (!isInput && e.key === "F5")) {
+          e.preventDefault();
+          if (savedServers.length > 0 && !Object.values(serverLoading).some(Boolean)) {
+            handleInspectAllServers();
+          }
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+          e.preventDefault();
+          setEditServerModal({
+            server: new types.SavedServer({
+              id: "srv_" + Date.now().toString(36),
+              label: "",
+              host: "",
+              port: 22,
+              username: "root",
+              web_url: "",
+              role: "master",
+              last_seen: "Только что добавлен",
+            }),
+            name: "",
+            host: "",
+            port: 22,
+            user: "root",
+            authMethod: "password",
+            password: "",
+            role: "master",
+            isExternalMaster: true,
+            webUrl: "",
+            locationCode: "",
+            decoyDomain: "",
+          });
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [vaultStatus]);
+  }, [vaultStatus, activeTab, savedServers.length, serverLoading, confirmModal, editServerModal, nodeModal, vaultUnlockOpen, vaultSettingsOpen]);
 
   const loadServers = async (autoNavigate: boolean = true) => {
     setLoadingServersList(true);
@@ -1191,6 +1234,7 @@ export function App() {
                 last_seen: new Date().toLocaleDateString() + " " + new Date().toLocaleTimeString(),
               });
               await SaveServer(serverToSave);
+              setPendingParentMasterId("");
               await loadServers(false);
             } catch (saveErr) {
               console.error("Failed to save deployed server:", saveErr);
@@ -1200,6 +1244,7 @@ export function App() {
         addToast("success", "Развертывание стека успешно завершено!");
       } else {
         pendingDeployServerRef.current = null;
+        setPendingParentMasterId("");
         setIsTerminalExpanded(true);
         addToast("error", "Сбой установки. Проверьте журнал ошибок в терминале.");
       }
@@ -1226,10 +1271,19 @@ export function App() {
     if (id === "all-in-one") {
       setComponents(["panel", "node", "proxy", "subscription"]);
       setPortMode("stealth443");
+      setPendingParentMasterId("");
     } else if (id === "panel-only") {
       setComponents(["panel", "proxy", "subscription"]);
+      setPortMode("classic");
+      setPendingParentMasterId("");
     } else if (id === "node-only") {
       setComponents(["node"]);
+      setPortMode("classic");
+    }
+    if (!isDeploying) {
+      setDeployFinished(false);
+      setDeploySuccess(false);
+      setLogs([]);
     }
   };
 
@@ -1543,6 +1597,9 @@ export function App() {
     setSshUser(srv.username || "root");
     setSshPass((srv as any).password || "");
     setSshKey((srv as any).ssh_key || "");
+    setSshStatus(null);
+    setWizardIPResult(null);
+    setDeployMode("remote");
     if (srv.label && srv.label.includes(".")) {
       setPanelDomain(srv.label);
       setNodeDecoyDomain(srv.label);
@@ -1675,25 +1732,19 @@ export function App() {
   // Quick-action: Add Node directly to this Master Panel
 
   const handleAddNodeToPanel = (srv: types.SavedServer) => {
-
     setActiveTab("wizard");
-
     setStep(1);
-
     handleSelectPreset("node-only");
-
     setNodeLinkMode("auto");
-
-    const targetUrl = srv.web_url || (srv.label && srv.label.includes(".") ? `https://${srv.label}` : "");
-
-    if (targetUrl) {
-
-      setNodePanelUrl(extractOriginUrl(targetUrl));
-
+    setPendingParentMasterId(srv.id);
+    if ((srv as any).location_code) {
+      setNodeCountry((srv as any).location_code);
     }
-
+    const targetUrl = srv.web_url || (srv.label && srv.label.includes(".") ? `https://${srv.label}` : "");
+    if (targetUrl) {
+      setNodePanelUrl(extractOriginUrl(targetUrl));
+    }
     addToast("info", `Мастер настроен для привязки ноды к панели: ${srv.label || srv.host}`);
-
   };
 
 
@@ -1790,7 +1841,7 @@ export function App() {
     setDeployedSubUrl("");
     setDeployedAdminMode(adminCreationMode);
 
-    if (preset === "node-only" && nodeLinkMode === "auto") {
+    if (preset === "node-only" && nodeLinkMode === "auto" && (deployMode === "remote" || sshHost.trim())) {
       if (!nodePanelUrl.trim() || !nodeApiToken.trim()) {
         addToast("error", "Для авто-привязки ноды укажите URL панели и API токен");
         return;
@@ -1935,49 +1986,34 @@ export function App() {
 
 
     if (deployMode === "generate") {
-
       try {
-
         const res = await GenerateConfig(plan);
-
         if (res.success) {
-
           setLogs([
-
             { status: "success", message: "Конфигурационные файлы успешно созданы!" },
-
             { status: "info", message: `Папка сохранения: ${res.out_dir}` },
-
             ...res.files.map((f: string) => ({ status: "stdout" as const, message: `  • ${f}` })),
-
             { status: "step", message: "Что делать дальше:" },
-
             { status: "info", message: "1. Скопируйте папку на ваш Linux VPS." },
-
             { status: "info", message: "2. Запустите в терминале: chmod +x deploy.sh && ./deploy.sh" },
-
           ]);
-
           setDeployFinished(true);
-
           setDeploySuccess(true);
-
           addToast("success", "Файлы конфигурации сгенерированы!");
-
         } else {
-
+          setDeployFinished(false);
+          setDeploySuccess(false);
           setLogs([{ status: "error", message: `Ошибка генерации: ${res.error}` }]);
-
           addToast("error", "Ошибка генерации файлов");
-
         }
-
       } catch (err: any) {
-
+        setDeployFinished(false);
+        setDeploySuccess(false);
         setLogs([{ status: "error", message: `Сбой: ${err}` }]);
-
+        addToast("error", `Сбой генерации: ${err}`);
+      } finally {
+        setIsDeploying(false);
       }
-
     } else {
       if (preset !== "node-only" || nodeLinkMode !== "auto") {
         setLogs([]);
@@ -1986,7 +2022,7 @@ export function App() {
       setDeployFinished(false);
       pendingDeployServerRef.current = new types.SavedServer({
         id: `srv-${Date.now()}`,
-        label: cleanDomain || sshHost.trim(),
+        label: preset === "node-only" ? (nodeName.trim() || sshHost.trim()) : (cleanDomain || sshHost.trim()),
         host: sshHost.trim(),
         port: sshPort,
         username: sshUser.trim() || "root",
@@ -1994,6 +2030,8 @@ export function App() {
         ssh_key: sshKey.trim(),
         web_url: preset === "node-only" ? "" : webUrl,
         role: preset === "node-only" ? "node" : "master",
+        parent_master_id: preset === "node-only" ? pendingParentMasterId : "",
+        location_code: preset === "node-only" ? nodeCountry : "",
         decoy_domain: deployDecoy ? cleanDecoyDomain : "",
         port_mode: preset === "node-only" ? "classic" : portMode,
         xray_core_type: xrayCoreType,
@@ -2218,22 +2256,40 @@ export function App() {
     await handleUpdateStack(srv);
   };
 
-  const handleReinstallClean = async (srv: types.SavedServer) => {
+  const handleReinstallClean = (srv: types.SavedServer) => {
     setReinstallModal(null);
-    addToast("info", `Чистая переустановка: очистка стека на сервере ${srv.host}...`);
-    try {
-      const res = await UninstallStack(srv, true);
-      if (res.success) {
-        addToast("success", "Стек очищен! Заполняем реквизиты в мастере установки...");
-        handlePrefillFromServer(srv);
-        setStep(1);
-        setActiveTab("wizard");
-      } else {
-        addToast("error", `Ошибка очистки стека: ${res.error}`);
-      }
-    } catch (e: any) {
-      addToast("error", `Ошибка: ${e.message || e}`);
-    }
+    setConfirmModal({
+      title: `Чистая переустановка: ${srv.label || srv.host}`,
+      description: (
+        <>
+          Удалить текущий стек Remnawave с сервера <strong>{srv.host}</strong> и открыть мастер установки с нуля?
+        </>
+      ),
+      details: "Все контейнеры, тома и база данных Remnawave на этом VPS будут безвозвратно удалены без сброса самой ОС.",
+      confirmLabel: "Удалить стек и перейти в мастер",
+      variant: "danger",
+      onConfirm: async () => {
+        setConfirmModal(null);
+        const key = `reinstall-${srv.id}`;
+        setActionLoading((prev) => ({ ...prev, [key]: true }));
+        addToast("info", `Чистая переустановка: очистка стека на сервере ${srv.host}...`);
+        try {
+          const res = await UninstallStack(srv, true);
+          if (res.success) {
+            addToast("success", "Стек очищен! Заполняем реквизиты в мастере установки...");
+            handlePrefillFromServer(srv);
+            setStep(1);
+            setActiveTab("wizard");
+          } else {
+            addToast("error", `Ошибка очистки стека: ${res.error}`);
+          }
+        } catch (e: any) {
+          addToast("error", `Ошибка: ${e.message || e}`);
+        } finally {
+          setActionLoading((prev) => ({ ...prev, [key]: false }));
+        }
+      },
+    });
   };
 
   // 3. Uninstall & Wipe Remnawave from VPS (Clean Server without reinstalling OS)
@@ -3078,21 +3134,20 @@ export function App() {
 
     }
 
+    const isNewServer = !server.host || server.last_seen === "Только что добавлен";
     let calculatedWebUrl = "";
     if (editServerModal.role === "master") {
-      if (editServerModal.webUrl !== undefined) {
-        const rawWebUrl = editServerModal.webUrl.trim();
-        if (rawWebUrl) {
-          calculatedWebUrl = rawWebUrl.startsWith("http://") || rawWebUrl.startsWith("https://")
-            ? rawWebUrl
-            : `https://${rawWebUrl}`;
+      const rawWebUrl = (editServerModal.webUrl ?? "").trim();
+      if (rawWebUrl) {
+        calculatedWebUrl = rawWebUrl.startsWith("http://") || rawWebUrl.startsWith("https://")
+          ? rawWebUrl
+          : `https://${rawWebUrl}`;
+      } else if (isNewServer) {
+        if (name && name.includes(".")) {
+          calculatedWebUrl = name.startsWith("http") ? name : `https://${name}`;
+        } else if (host && !host.includes(":")) {
+          calculatedWebUrl = `https://${host}`;
         }
-      } else if (server.web_url) {
-        calculatedWebUrl = server.web_url;
-      } else if (name && name.includes(".")) {
-        calculatedWebUrl = name.startsWith("http") ? name : `https://${name}`;
-      } else if (host && !host.includes(":")) {
-        calculatedWebUrl = `https://${host}`;
       }
     }
 
@@ -4243,7 +4298,7 @@ export function App() {
                                     style={{
                                       display: "flex",
                                       alignItems: "center",
-                                      background: "rgba(0, 0, 0, 0.28)",
+                                      background: "var(--win-fill-card-secondary)",
                                       padding: "3px",
                                       borderRadius: "7px",
                                       border: "1px solid var(--win-stroke-card)",
@@ -4260,10 +4315,10 @@ export function App() {
                                         padding: "0 10px",
                                         fontSize: "12px",
                                         fontWeight: nodeIntegrationMode === "turnkey" ? 600 : 400,
-                                        color: nodeIntegrationMode === "turnkey" ? "#ffffff" : "var(--win-text-secondary)",
-                                        background: nodeIntegrationMode === "turnkey" ? "rgba(255, 255, 255, 0.10)" : "transparent",
+                                        color: nodeIntegrationMode === "turnkey" ? "var(--win-text-primary)" : "var(--win-text-secondary)",
+                                        background: nodeIntegrationMode === "turnkey" ? "var(--win-control-bg)" : "transparent",
                                         borderRadius: "5px",
-                                        border: nodeIntegrationMode === "turnkey" ? "1px solid rgba(255, 255, 255, 0.14)" : "1px solid transparent",
+                                        border: nodeIntegrationMode === "turnkey" ? "1px solid var(--win-card-stroke-hover)" : "1px solid transparent",
                                         cursor: "pointer",
                                         transition: "all 0.15s ease",
                                       }}
@@ -4282,10 +4337,10 @@ export function App() {
                                         padding: "0 10px",
                                         fontSize: "12px",
                                         fontWeight: nodeIntegrationMode === "custom" ? 600 : 400,
-                                        color: nodeIntegrationMode === "custom" ? "#ffffff" : "var(--win-text-secondary)",
-                                        background: nodeIntegrationMode === "custom" ? "rgba(255, 255, 255, 0.10)" : "transparent",
+                                        color: nodeIntegrationMode === "custom" ? "var(--win-text-primary)" : "var(--win-text-secondary)",
+                                        background: nodeIntegrationMode === "custom" ? "var(--win-control-bg)" : "transparent",
                                         borderRadius: "5px",
-                                        border: nodeIntegrationMode === "custom" ? "1px solid rgba(255, 255, 255, 0.14)" : "1px solid transparent",
+                                        border: nodeIntegrationMode === "custom" ? "1px solid var(--win-card-stroke-hover)" : "1px solid transparent",
                                         cursor: "pointer",
                                         transition: "all 0.15s ease",
                                       }}
@@ -6891,6 +6946,13 @@ export function App() {
                                 placeholder="Поиск..."
                                 value={logSearch}
                                 onChange={(e) => setLogSearch(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Escape" && logSearch) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setLogSearch("");
+                                  }
+                                }}
                               />
                               {logSearch && (
                                 <WinTooltip content="Очистить поиск" shortcut="Esc">
@@ -7648,8 +7710,8 @@ export function App() {
               }}
               onClick={() => handleReinstallClean(reinstallModal.server)}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 600, color: "#60cdff", fontSize: "13px" }}>
-                <Wand2 size={16} style={{ color: "#60cdff" }} />
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 600, color: "var(--win-accent)", fontSize: "13px" }}>
+                <Wand2 size={16} style={{ color: "var(--win-accent)" }} />
                 <span>Чистая переустановка с нуля (Мастер деплоя)</span>
               </div>
               <div style={{ marginTop: "6px", fontSize: "11.5px", color: "var(--win-text-secondary)", lineHeight: 1.4 }}>
@@ -7745,29 +7807,23 @@ export function App() {
 
       {/* Modal: Attach Node Secret Key */}
 
-      {nodeModal && (
-
-        <NodeSecretModal
-
-          server={nodeModal.server}
-
-          secretKey={nodeModal.secretKey}
-
-          loading={nodeModal.loading}
-
-          onChangeSecretKey={(val) => setNodeModal((prev) => (prev ? { ...prev, secretKey: val } : null))}
-
-          onClose={() => setNodeModal(null)}
-
-          onSubmit={handleAttachNode}
-
-          onCopy={handleCopy}
-
-          onToast={addToast}
-
-        />
-
-      )}
+      {nodeModal && (() => {
+        const parentMaster = savedServers.find((p) => p.id === (nodeModal.server as any).parent_master_id);
+        return (
+          <NodeSecretModal
+            server={nodeModal.server}
+            parentMaster={parentMaster}
+            onOpenPanel={parentMaster?.web_url ? () => handleOpenBrowser(parentMaster.web_url) : undefined}
+            secretKey={nodeModal.secretKey}
+            loading={nodeModal.loading}
+            onChangeSecretKey={(val) => setNodeModal((prev) => (prev ? { ...prev, secretKey: val } : null))}
+            onClose={() => setNodeModal(null)}
+            onSubmit={handleAttachNode}
+            onCopy={handleCopy}
+            onToast={addToast}
+          />
+        );
+      })()}
 
 
 

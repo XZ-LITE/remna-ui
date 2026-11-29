@@ -139,8 +139,9 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
 
                       const runningCount = status?.containers?.filter((c) => c.running).length || 0;
                       const totalCount = status?.containers?.length || 0;
-                      const hasRunningNode = status?.containers?.some((c) => c.name === "remnanode" && c.running);
-                      const isNodeAvailable = Boolean(hasRunningNode || status?.node_present);
+                      const hasLocalNode = Boolean(status?.containers?.some((c) => c.name === "remnanode"));
+                      const hasRunningNode = Boolean(status?.containers?.some((c) => c.name === "remnanode" && c.running));
+                      const isNodeAvailable = Boolean(hasLocalNode || status?.node_present);
                       const hasMasterContainer = Boolean(status?.containers?.some((c) => c.name === "remnawave"));
                       // isCollapsed passed via prop
 
@@ -527,7 +528,7 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                         <span>Проверить доступность из РФ</span>
                                       </button>
 
-                                      {(!isMaster || isNodeAvailable) && (
+                                      {(!isMaster || hasLocalNode) && (
                                         <button
                                           className="server-menu-item"
                                           onClick={() => {
@@ -755,11 +756,19 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                   <span
                                     className="server-subtab-badge"
                                     style={{
-                                      background: hasRunningNode ? "rgba(16,185,129,0.2)" : "rgba(251,191,36,0.2)",
-                                      color: hasRunningNode ? "#34d399" : "#fbbf24",
+                                      background: hasRunningNode
+                                        ? "rgba(16,185,129,0.2)"
+                                        : status && !status.success
+                                        ? "rgba(244,63,94,0.2)"
+                                        : "rgba(251,191,36,0.2)",
+                                      color: hasRunningNode
+                                        ? "#34d399"
+                                        : status && !status.success
+                                        ? "#fb7185"
+                                        : "#fbbf24",
                                     }}
                                   >
-                                    {hasRunningNode ? "В сети" : "Ожидает"}
+                                    {hasRunningNode ? "В сети" : status && !status.success ? "Офлайн" : !status ? "Загрузка" : "Ожидает"}
                                   </span>
                                 </button>
 
@@ -1212,9 +1221,14 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                           <WinTooltip content="Скачать бэкап на компьютер">
                                             <button
                                               className="table-action-btn"
+                                              disabled={actionLoading[`dl-${srv.id}-${b.file_name}`]}
                                               onClick={() => handleDownloadBackup(srv, b.file_name)}
                                             >
-                                              <Download size={12} />
+                                              {actionLoading[`dl-${srv.id}-${b.file_name}`] ? (
+                                                <RefreshCw size={12} className="animate-spin" />
+                                              ) : (
+                                                <Download size={12} />
+                                              )}
                                               <span>Скачать</span>
                                             </button>
                                           </WinTooltip>
@@ -1362,6 +1376,35 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                       <span>{status?.performance_optimized ? "Вернуть стандартный режим" : "Включить RAM Boost"}</span>
                                     </button>
                                   </div>
+
+                                  {/* Torrent & Spam Filter (executed against Master/All-in-One PostgreSQL) */}
+                                  <div className="tool-card" style={{ padding: "12px 14px" }}>
+                                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
+                                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                        <ShieldAlert size={15} style={{ color: "#34d399" }} />
+                                        <span style={{ fontWeight: 600, fontSize: "13px" }}>Торренты & спам (Anti-Abuse)</span>
+                                      </div>
+                                      <span className={`tool-badge-status ${status?.anti_abuse_active ? "active" : "inactive"}`}>
+                                        {status?.anti_abuse_active ? "Активна" : "Отключена"}
+                                      </span>
+                                    </div>
+                                    <p style={{ fontSize: "12px", color: "var(--win-text-secondary)", margin: "0 0 10px 0", lineHeight: 1.4 }}>
+                                      Блокирует BitTorrent в плагине нод и закрывает исходящие порты почтового спама (25, 465, 587).
+                                    </p>
+                                    <button
+                                      className={`win-button ${status?.anti_abuse_active ? "" : "hero-primary"}`}
+                                      style={{ width: "100%", justifyContent: "center", height: "28px", fontSize: "12px" }}
+                                      disabled={actionLoading[`anti-abuse-${srv.id}`]}
+                                      onClick={() => handleToggleAntiAbuse?.(srv, !!status?.anti_abuse_active)}
+                                    >
+                                      {actionLoading[`anti-abuse-${srv.id}`] ? (
+                                        <RefreshCw size={12} className="animate-spin" />
+                                      ) : (
+                                        <ShieldAlert size={12} />
+                                      )}
+                                      <span>{status?.anti_abuse_active ? "Отключить фильтрацию" : "Включить фильтрацию"}</span>
+                                    </button>
+                                  </div>
                                 </div>
                               </div>
                             </div>
@@ -1372,7 +1415,16 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                               ======================================================= */}
                           {!isMaster && currentSubTab === "overview" && (
                             <div key={`subtab-${srv.id}-node-overview`} className="subtab-anim-enter" style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "16px" }}>
-                              {hasRunningNode ? (
+                              {!status ? (
+                                <div style={{ padding: "16px 18px", background: "var(--win-fill-card-secondary)", border: "1px solid var(--win-card-stroke)", borderRadius: "8px", display: "flex", alignItems: "center", gap: "10px", fontSize: "13px", color: "var(--win-text-secondary)" }}>
+                                  <RefreshCw size={16} className={isLoading ? "animate-spin" : ""} style={{ color: "var(--win-accent)" }} />
+                                  <span>{isLoading ? "Выполняется опрос состояния Edge-ноды..." : "Нажмите кнопку обновления, чтобы загрузить статус контейнера remnanode."}</span>
+                                </div>
+                              ) : !status.success ? (
+                                <div style={{ padding: "14px 18px", background: "var(--win-fill-card-secondary)", border: "1px solid var(--win-card-stroke)", borderRadius: "8px", fontSize: "12.5px", color: "var(--win-text-secondary)" }}>
+                                  Статус контейнера <code>remnanode</code> недоступен, пока нет связи с сервером по SSH.
+                                </div>
+                              ) : hasRunningNode ? (
                                 <div
                                   style={{
                                     display: "flex",
@@ -1668,35 +1720,6 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                               </div>
 
                               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: "14px" }}>
-                                {/* Torrent & Spam Filter */}
-                                <div className="tool-card" style={{ padding: "14px 16px" }}>
-                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
-                                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                      <ShieldAlert size={16} style={{ color: "#34d399" }} />
-                                      <span style={{ fontWeight: 600, fontSize: "13.5px" }}>Защита от торрентов & спама</span>
-                                    </div>
-                                    <span className={`tool-badge-status ${status?.anti_abuse_active ? "active" : "inactive"}`}>
-                                      {status?.anti_abuse_active ? "Активна" : "Отключена"}
-                                    </span>
-                                  </div>
-                                  <p style={{ fontSize: "12px", color: "var(--win-text-secondary)", margin: "0 0 12px 0", lineHeight: 1.4 }}>
-                                    Блокирует BitTorrent трафик на уровне nftables и закрывает исходящие порты почтового спама (25, 465, 587) для защиты от абуз хостера.
-                                  </p>
-                                  <button
-                                    className={`win-button ${status?.anti_abuse_active ? "" : "hero-primary"}`}
-                                    style={{ width: "100%", justifyContent: "center", height: "30px", fontSize: "12px" }}
-                                    disabled={actionLoading[`anti-abuse-${srv.id}`]}
-                                    onClick={() => handleToggleAntiAbuse?.(srv, !!status?.anti_abuse_active)}
-                                  >
-                                    {actionLoading[`anti-abuse-${srv.id}`] ? (
-                                      <RefreshCw size={12} className="animate-spin" />
-                                    ) : (
-                                      <ShieldAlert size={12} />
-                                    )}
-                                    <span>{status?.anti_abuse_active ? "Отключить фильтрацию" : "Включить фильтрацию"}</span>
-                                  </button>
-                                </div>
-
                                 {/* Cloudflare WARP */}
                                 <div className="tool-card" style={{ padding: "14px 16px" }}>
                                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>

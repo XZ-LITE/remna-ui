@@ -667,7 +667,7 @@ func RenderCaddyfile(domain, subDomain string, subEnabled bool, secretGate strin
         reverse_proxy remnawave:3000
     }
 
-    @has_gate header_regexp Cookie remna_gate=[a-zA-Z0-9_.-]+
+    @has_gate header_regexp Cookie (^|;\s*)remna_gate=%s(;|$)
     handle @has_gate {
         reverse_proxy remnawave:3000
     }
@@ -676,7 +676,7 @@ func RenderCaddyfile(domain, subDomain string, subEnabled bool, secretGate strin
         %s
     }
 }
-%s`, cleanDomain, cleanGate, cleanGate, fallbackAction, subBlock)
+%s`, cleanDomain, cleanGate, cleanGate, cleanGate, fallbackAction, subBlock)
 }
 
 func RenderCaddyCompose() string {
@@ -1310,6 +1310,8 @@ func RenderAllInOneStealthCompose(appSecret, dbPass, metricsPass, apiToken, secr
     ports:
       - '127.0.0.1:3000:3000'
       - '127.0.0.1:3001:3001'
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     env_file:
       - .env
     volumes:

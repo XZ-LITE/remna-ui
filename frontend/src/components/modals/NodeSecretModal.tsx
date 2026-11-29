@@ -29,7 +29,7 @@ export const NodeSecretModal: React.FC<NodeSecretModalProps> = ({
   onCopy,
   onToast,
 }) => {
-  const [guideMode, setGuideMode] = useState<"api" | "manual">("api");
+  const [guideMode, setGuideMode] = useState<"api" | "manual">(parentMaster ? "api" : "manual");
 
   const handlePaste = async () => {
     try {

@@ -65,6 +65,8 @@ export const WinModal: React.FC<WinModalProps> = ({
   const wasOpenRef = useRef(false);
   const isRenderedRef = useRef(isOpen);
   const isClosingRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const modalIdRef = useRef<symbol | null>(null);
@@ -159,8 +161,8 @@ export const WinModal: React.FC<WinModalProps> = ({
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (modalOpenStack[modalOpenStack.length - 1] !== id) return;
       if (e.key === "Escape" && !e.defaultPrevented) {
-        if (modalOpenStack[modalOpenStack.length - 1] !== id) return;
         if (preventBackdropClose || !closeOnEscape) {
           e.preventDefault();
           triggerWobble();
@@ -168,14 +170,49 @@ export const WinModal: React.FC<WinModalProps> = ({
           e.preventDefault();
           handleClose();
         }
+        return;
+      }
+      if (e.key === "Tab" && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusable.length === 0) {
+          e.preventDefault();
+          dialogRef.current.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (!dialogRef.current.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && active === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) {
+      dialogRef.current.focus();
+    }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       const idx = modalOpenStack.lastIndexOf(id);
       if (idx !== -1) modalOpenStack.splice(idx, 1);
+      const prev = previousFocusRef.current;
+      if (prev && document.contains(prev) && typeof prev.focus === "function") {
+        prev.focus();
+      }
     };
   }, [isRendered, isClosing, preventBackdropClose, closeOnEscape, handleClose, triggerWobble]);
 
@@ -237,6 +274,10 @@ export const WinModal: React.FC<WinModalProps> = ({
         }}
       >
         <div
+          ref={dialogRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
           className={dialogStateClasses}
           style={mergedDialogStyle}
           onClick={(e) => e.stopPropagation()}

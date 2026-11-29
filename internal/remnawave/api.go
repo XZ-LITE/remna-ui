@@ -240,15 +240,17 @@ func extractProfileUUIDAndInbounds(targetURL, token string, client *http.Client,
 			reqInbounds.Header.Set("Authorization", "Bearer "+token)
 			reqInbounds.Header.Set("Accept", "application/json")
 			respInbounds, errDo := client.Do(reqInbounds)
-			if errDo == nil && respInbounds.StatusCode >= 200 && respInbounds.StatusCode < 300 {
+			if errDo == nil {
 				defer respInbounds.Body.Close()
-				ibBody, _ := io.ReadAll(respInbounds.Body)
-				ibList := parseProfilesFromBytes(ibBody)
-				for _, ibItem := range ibList {
-					if u, ok := ibItem["uuid"].(string); ok && u != "" {
-						inbounds = append(inbounds, u)
-					} else if id, ok := ibItem["id"].(string); ok && id != "" {
-						inbounds = append(inbounds, id)
+				if respInbounds.StatusCode >= 200 && respInbounds.StatusCode < 300 {
+					ibBody, _ := io.ReadAll(respInbounds.Body)
+					ibList := parseProfilesFromBytes(ibBody)
+					for _, ibItem := range ibList {
+						if u, ok := ibItem["uuid"].(string); ok && u != "" {
+							inbounds = append(inbounds, u)
+						} else if id, ok := ibItem["id"].(string); ok && id != "" {
+							inbounds = append(inbounds, id)
+						}
 					}
 				}
 			}
@@ -916,7 +918,7 @@ func AddInboundToSquad(panelURL, apiToken, squadUUID, inboundUUID string) error 
 
 	// 1. Fetch current squads to resolve "default" or verify existence and retrieve inbounds
 	squads, err := GetInternalSquads(panelURL, apiToken)
-	if err != nil && strings.EqualFold(cleanSquadUUID, "default") {
+	if err != nil {
 		return fmt.Errorf("не удалось получить сквады из панели: %v", err)
 	}
 

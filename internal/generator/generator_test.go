@@ -68,4 +68,14 @@ func TestRenderCaddyfileWithGateAndCamo(t *testing.T) {
 	if !strings.Contains(caddy, "file_server") {
 		t.Errorf("Expected camouflage file_server in Caddyfile")
 	}
+	if !strings.Contains(caddy, `header_regexp Cookie (^|;\s*)remna_gate=secret_gate(;|$)`) {
+		t.Errorf("Expected exact remna_gate cookie matcher in Caddyfile, got:\n%s", caddy)
+	}
+}
+
+func TestRenderAllInOneStealthCompose_HostGateway(t *testing.T) {
+	compose := RenderAllInOneStealthCompose("appsec", "dbpass", "metpass", "tok123", "sec123", "internal")
+	if !strings.Contains(compose, "host.docker.internal:host-gateway") {
+		t.Errorf("Expected host.docker.internal:host-gateway in All-in-One compose")
+	}
 }

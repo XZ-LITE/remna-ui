@@ -173,7 +173,7 @@ export const AntiProbingAuditModal: React.FC<AntiProbingAuditModalProps> = ({
                 width: "52px",
                 height: "52px",
                 borderRadius: "50%",
-                background: "rgba(0, 0, 0, 0.4)",
+                background: "var(--win-fill-card-secondary)",
                 border: `2.5px solid ${scoreColor}`,
                 display: "flex",
                 flexDirection: "column",
@@ -185,7 +185,7 @@ export const AntiProbingAuditModal: React.FC<AntiProbingAuditModalProps> = ({
               <span style={{ fontSize: "15px", fontWeight: 700, color: scoreColor, lineHeight: 1 }}>
                 {loading ? "..." : `${score}%`}
               </span>
-              <span style={{ fontSize: "8.5px", color: "var(--win-text-tertiary)", marginTop: "2px" }}>
+              <span style={{ fontSize: "8.5px", color: "var(--win-text-secondary)", marginTop: "2px" }}>
                 Score
               </span>
             </div>
@@ -199,7 +199,7 @@ export const AntiProbingAuditModal: React.FC<AntiProbingAuditModalProps> = ({
                     padding: "1px 7px",
                     borderRadius: "8px",
                     background: scoreColor,
-                    color: "#000000",
+                    color: score < 45 ? "#ffffff" : "#000000",
                   }}
                 >
                   {scoreBadgeText}
