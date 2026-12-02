@@ -615,10 +615,10 @@ server {
 }
 CONF
 
-rm -f /etc/nginx/sites-enabled/default
+rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/decoy /etc/nginx/sites-enabled/decoy.conf
 ln -sf /etc/nginx/sites-available/decoy.conf /etc/nginx/sites-enabled/decoy.conf
-nginx -t && (systemctl reload nginx || systemctl restart nginx)
 systemctl enable nginx >/dev/null 2>&1 || true
+nginx -t && (systemctl reload nginx || systemctl restart nginx)
 `, cleanDomain, server.Host)
 
 	out, err := session.CombinedOutput(script)

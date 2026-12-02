@@ -3214,7 +3214,7 @@ func RunServerEgressProbe(server types.SavedServer) (bool, int, int, string) {
 	}
 	defer release()
 
-	cmd := `(docker exec remnanode curl -s -o /dev/null -w "%{http_code}|%{time_total}" https://cp.cloudflare.com/generate_204 --max-time 4 2>/dev/null) || (curl -s -o /dev/null -w "%{http_code}|%{time_total}" https://cp.cloudflare.com/generate_204 --max-time 4 2>/dev/null) || echo "000|0.0"`
+	cmd := `OUT=$(docker exec remnanode curl -fsS -o /dev/null -w "%{http_code}|%{time_total}" https://cp.cloudflare.com/generate_204 --max-time 4 2>/dev/null); if [ $? -eq 0 ] && [ -n "$OUT" ]; then echo "$OUT"; else OUT=$(curl -fsS -o /dev/null -w "%{http_code}|%{time_total}" https://cp.cloudflare.com/generate_204 --max-time 4 2>/dev/null); if [ $? -eq 0 ] && [ -n "$OUT" ]; then echo "$OUT"; else echo "000|0.0"; fi; fi`
 	outBytes, err := session.Output(cmd)
 	if err != nil && len(outBytes) == 0 {
 		return false, 0, 0, fmt.Sprintf("Команда curl не выполнена: %v", err)

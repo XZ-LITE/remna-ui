@@ -71,6 +71,9 @@ func TestRenderCaddyfileWithGateAndCamo(t *testing.T) {
 	if !strings.Contains(caddy, `header_regexp Cookie (^|;\s*)remna_gate=secret_gate(;|$)`) {
 		t.Errorf("Expected exact remna_gate cookie matcher in Caddyfile, got:\n%s", caddy)
 	}
+	if !strings.Contains(caddy, "redir * / 302") {
+		t.Errorf("Expected 'redir * / 302' in Caddyfile so Caddy does not treat '/' as path matcher, got:\n%s", caddy)
+	}
 }
 
 func TestRenderAllInOneStealthCompose_HostGateway(t *testing.T) {

@@ -659,7 +659,7 @@ func RenderCaddyfile(domain, subDomain string, subEnabled bool, secretGate strin
     @gate_entry path /%s
     handle @gate_entry {
         header Set-Cookie "remna_gate=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400; Secure"
-        redir / 302
+        redir * / 302
     }
 
     @public_calls path /api/* /sub/*

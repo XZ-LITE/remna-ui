@@ -461,14 +461,15 @@ sysctl --system >/dev/null 2>&1 || sysctl -p /etc/sysctl.d/99-remna-bbr.conf >/d
 		if sshPortToAllow <= 0 {
 			sshPortToAllow = 22
 		}
-		ufwCmd := fmt.Sprintf("ufw allow %d/tcp; ufw allow 80/tcp; ufw allow 443/tcp; ", sshPortToAllow)
+		ufwCmd := "command -v ufw >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null 2>&1 || true); "
+		ufwCmd += fmt.Sprintf("if command -v ufw >/dev/null 2>&1; then ufw allow %d/tcp; ufw allow 80/tcp; ufw allow 443/tcp; ", sshPortToAllow)
 		if sshPortToAllow != 22 {
 			ufwCmd += "ufw allow 22/tcp; "
 		}
 		if plan.NodePort > 0 {
 			ufwCmd += fmt.Sprintf("ufw allow %d/tcp; ", plan.NodePort)
 		}
-		ufwCmd += "ufw --force enable || true"
+		ufwCmd += "ufw --force enable || true; fi"
 		_ = runRemoteCmd("Настройка UFW фаервола", ufwCmd)
 	}
 
@@ -1179,10 +1180,10 @@ server {
 NGINX_CONF
 fi
 
-rm -f /etc/nginx/sites-enabled/default
+rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/decoy /etc/nginx/sites-enabled/decoy.conf
 ln -sf /etc/nginx/sites-available/decoy /etc/nginx/sites-enabled/decoy
-nginx -t && (systemctl reload nginx || systemctl restart nginx)
 systemctl enable nginx >/dev/null 2>&1 || true
+nginx -t && (systemctl reload nginx || systemctl restart nginx)
 
 HTTP_CODE=$(curl -k -s -o /dev/null -w "%%{http_code}" https://127.0.0.1:$FALLBACK_PORT || echo "000")
 echo "Decoy HTTP Status: $HTTP_CODE"
@@ -1679,23 +1680,27 @@ fi
 
 echo "Администратор успешно авторизован!"
 
-PUBKEY=$(curl -s "${API_BASE}/api/keygen" -H "Authorization: Bearer ${TOKEN}" | jq -r '.response.secretKey // .response.pubKey // empty')
+api_curl() {
+  curl -s -H "X-Forwarded-For: 127.0.0.1" -H "X-Forwarded-Proto: https" -H "X-Remnawave-Client-Type: browser" "$@"
+}
+
+PUBKEY=$(api_curl "${API_BASE}/api/keygen" -H "Authorization: Bearer ${TOKEN}" | jq -r '.response.secretKey // .response.pubKey // empty' 2>/dev/null || true)
 if [ -n "$PUBKEY" ] && [ "$PUBKEY" != "null" ]; then
   echo "Публичный ключ ноды успешно получен!"
   sed -i "s|SECRET_KEY=.*|SECRET_KEY="${PUBKEY}"|g" "${TARGET_DIR}/docker-compose.yml"
 fi
 
-REALITY_RES=$(curl -s "${API_BASE}/api/system/tools/x25519/generate" -H "Authorization: Bearer ${TOKEN}")
-PRIVKEY=$(echo "$REALITY_RES" | jq -r '.response.keypairs[0].privateKey // empty')
+REALITY_RES=$(api_curl "${API_BASE}/api/system/tools/x25519/generate" -H "Authorization: Bearer ${TOKEN}" || true)
+PRIVKEY=$(echo "$REALITY_RES" | jq -r '.response.keypairs[0].privateKey // empty' 2>/dev/null || true)
 if [ -z "$PRIVKEY" ] || [ "$PRIVKEY" = "null" ]; then
   PRIVKEY=$(openssl rand -base64 32)
 fi
 SHORT_ID=$(openssl rand -hex 8)
 
-DEF_PROFILES=$(curl -s "${API_BASE}/api/config-profiles" -H "Authorization: Bearer ${TOKEN}")
-DEF_UUID=$(echo "$DEF_PROFILES" | jq -r '(.response.configProfiles[0].uuid // .response[0].uuid // empty)')
+DEF_PROFILES=$(api_curl "${API_BASE}/api/config-profiles" -H "Authorization: Bearer ${TOKEN}" || true)
+DEF_UUID=$(echo "$DEF_PROFILES" | jq -r '(.response.configProfiles[0].uuid // .response[0].uuid // empty)' 2>/dev/null || true)
 if [ -n "$DEF_UUID" ] && [ "$DEF_UUID" != "null" ]; then
-  curl -s -X DELETE "${API_BASE}/api/config-profiles/${DEF_UUID}" -H "Authorization: Bearer ${TOKEN}" >/dev/null 2>&1 || true
+  api_curl -X DELETE "${API_BASE}/api/config-profiles/${DEF_UUID}" -H "Authorization: Bearer ${TOKEN}" >/dev/null 2>&1 || true
 fi
 
 RULES='[{"ip":["geoip:private"],"outboundTag":"BLOCK"}'
@@ -1741,11 +1746,11 @@ PROFILE_PAYLOAD=$(jq -n   --arg name "Stealth Reality eGames"   --arg domain "${
 # Delete existing matching profiles on redeploy before creating fresh Stealth Reality profile
 for old_uuid in $(echo "$DEF_PROFILES" | jq -r '.response.configProfiles[]?.uuid // .response[]?.uuid // empty' 2>/dev/null); do
   if [ -n "$old_uuid" ] && [ "$old_uuid" != "null" ]; then
-    curl -s -X DELETE "${API_BASE}/api/config-profiles/${old_uuid}" -H "Authorization: Bearer ${TOKEN}" >/dev/null 2>&1 || true
+    api_curl -X DELETE "${API_BASE}/api/config-profiles/${old_uuid}" -H "Authorization: Bearer ${TOKEN}" >/dev/null 2>&1 || true
   fi
 done
 
-PROF_RAW=$(curl -s -w "\n%%{http_code}" -X POST "${API_BASE}/api/config-profiles" -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" -d "${PROFILE_PAYLOAD}")
+PROF_RAW=$(api_curl -w "\n%%{http_code}" -X POST "${API_BASE}/api/config-profiles" -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" -d "${PROFILE_PAYLOAD}")
 PROF_CODE=$(echo "$PROF_RAW" | tail -n1)
 PROF_RES=$(echo "$PROF_RAW" | sed '$d')
 
@@ -1753,7 +1758,7 @@ CONFIG_UUID=$(echo "$PROF_RES" | jq -r '(.response.uuid // .response.configProfi
 INBOUND_UUID=$(echo "$PROF_RES" | jq -r '(.response.inbounds[0].uuid // .response.configProfile.inbounds[0].uuid // .inbounds[0].uuid // empty)')
 
 if [ -n "$CONFIG_UUID" ] && [ "$CONFIG_UUID" != "null" ] && { [ -z "$INBOUND_UUID" ] || [ "$INBOUND_UUID" = "null" ]; }; then
-  INB_RES=$(curl -s "${API_BASE}/api/config-profiles/${CONFIG_UUID}/inbounds" -H "Authorization: Bearer ${TOKEN}")
+  INB_RES=$(api_curl "${API_BASE}/api/config-profiles/${CONFIG_UUID}/inbounds" -H "Authorization: Bearer ${TOKEN}")
   INBOUND_UUID=$(echo "$INB_RES" | jq -r '(.response.inbounds[0].uuid // .response[0].uuid // .[0].uuid // empty)')
 fi
 
@@ -1777,10 +1782,17 @@ echo "Профиль маскировки Stealth Reality успешно соз�
       },
       isTrafficTrackingActive: true
     }')
-  NODE_RES=$(curl -s -w "\n%%{http_code}" -X POST "${API_BASE}/api/nodes"     -H "Authorization: Bearer ${TOKEN}"     -H "Content-Type: application/json"     -d "${NODE_PAYLOAD}")
+  NODE_RES=$(api_curl -w "\n%%{http_code}" -X POST "${API_BASE}/api/nodes"     -H "Authorization: Bearer ${TOKEN}"     -H "Content-Type: application/json"     -d "${NODE_PAYLOAD}")
   NODE_CODE=$(echo "$NODE_RES" | tail -n1)
+  NODE_BODY=$(echo "$NODE_RES" | sed '$d')
   if [ "$NODE_CODE" -lt 200 ] || [ "$NODE_CODE" -ge 300 ]; then
-    echo "Предупреждение: POST /api/nodes вернул HTTP ${NODE_CODE}: $(echo "$NODE_RES" | sed '$d')"
+    echo "Предупреждение: POST /api/nodes вернул HTTP ${NODE_CODE}: ${NODE_BODY}"
+  elif [ -z "$PUBKEY" ] || [ "$PUBKEY" = "null" ]; then
+    NODE_SECRET_FALLBACK=$(echo "$NODE_BODY" | jq -r '.response.secretKey // .secretKey // empty' 2>/dev/null || true)
+    if [ -n "$NODE_SECRET_FALLBACK" ] && [ "$NODE_SECRET_FALLBACK" != "null" ]; then
+      echo "Ключ ноды получен из ответа регистрации ноды!"
+      sed -i "s|SECRET_KEY=.*|SECRET_KEY=\"${NODE_SECRET_FALLBACK}\"|g" "${TARGET_DIR}/docker-compose.yml"
+    fi
   fi
 
   HOST_PAYLOAD=$(jq -n     --arg cfgUuid "${CONFIG_UUID}"     --arg inUuid "${INBOUND_UUID}"     --arg addr "${DECOY_DOMAIN}"     '{
@@ -1796,22 +1808,22 @@ echo "Профиль маскировки Stealth Reality успешно соз�
       allowInsecure: false,
       isDisabled: false
     }')
-  HOST_RES=$(curl -s -w "\n%%{http_code}" -X POST "${API_BASE}/api/hosts"     -H "Authorization: Bearer ${TOKEN}"     -H "Content-Type: application/json"     -d "${HOST_PAYLOAD}")
+  HOST_RES=$(api_curl -w "\n%%{http_code}" -X POST "${API_BASE}/api/hosts"     -H "Authorization: Bearer ${TOKEN}"     -H "Content-Type: application/json"     -d "${HOST_PAYLOAD}")
   HOST_CODE=$(echo "$HOST_RES" | tail -n1)
   if [ "$HOST_CODE" -lt 200 ] || [ "$HOST_CODE" -ge 300 ]; then
     echo "Предупреждение: POST /api/hosts вернул HTTP ${HOST_CODE}: $(echo "$HOST_RES" | sed '$d')"
   fi
 
-  SQUADS=$(curl -s "${API_BASE}/api/internal-squads" -H "Authorization: Bearer ${TOKEN}")
-  SQUAD_UUID=$(echo "$SQUADS" | jq -r '(.response.internalSquads[0].uuid // .response[0].uuid // empty)')
+  SQUADS=$(api_curl "${API_BASE}/api/internal-squads" -H "Authorization: Bearer ${TOKEN}" || true)
+  SQUAD_UUID=$(echo "$SQUADS" | jq -r '(.response.internalSquads[0].uuid // .response[0].uuid // empty)' 2>/dev/null || true)
   if [ -n "$SQUAD_UUID" ] && [ "$SQUAD_UUID" != "null" ] && [ -n "$INBOUND_UUID" ]; then
     SQUAD_PAYLOAD=$(jq -n --arg sqUuid "${SQUAD_UUID}" --arg inUuid "${INBOUND_UUID}" '{uuid: $sqUuid, inbounds: [$inUuid]}')
-    SQ_CODE=$(curl -s -o /dev/null -w "%%{http_code}" -X PATCH "${API_BASE}/api/internal-squads" \
+    SQ_CODE=$(api_curl -o /dev/null -w "%%{http_code}" -X PATCH "${API_BASE}/api/internal-squads" \
       -H "Authorization: Bearer ${TOKEN}" \
       -H "Content-Type: application/json" \
       -d "${SQUAD_PAYLOAD}")
     if [ "$SQ_CODE" -lt 200 ] || [ "$SQ_CODE" -ge 300 ]; then
-      curl -s -o /dev/null -w "%%{http_code}" -X PATCH "${API_BASE}/api/internal-squads/${SQUAD_UUID}" \
+      api_curl -o /dev/null -w "%%{http_code}" -X PATCH "${API_BASE}/api/internal-squads/${SQUAD_UUID}" \
         -H "Authorization: Bearer ${TOKEN}" \
         -H "Content-Type: application/json" \
         -d "{\"inbounds\":[\"${INBOUND_UUID}\"]}" >/dev/null 2>&1 || true
