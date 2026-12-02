@@ -336,6 +336,10 @@ func (a *App) CheckAppUpdate(repo string) types.AppUpdateInfo {
 	return admin.CheckAppUpdate(repo)
 }
 
+func (a *App) GetAppVersion() string {
+	return admin.AppCurrentVersion
+}
+
 func (a *App) GetVaultStatus() types.VaultStatus {
 	return admin.GetVaultStatus()
 }

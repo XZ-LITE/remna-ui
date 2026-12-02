@@ -2956,7 +2956,7 @@ echo "SUCCESS_UNINSTALLED"
 	return types.CommandResult{Success: true, Output: outStr}
 }
 
-const AppCurrentVersion = "2.0.0"
+const AppCurrentVersion = "1.1.0"
 
 // CheckAppUpdate checks for new versions on GitHub Releases
 func CheckAppUpdate(repo string) types.AppUpdateInfo {

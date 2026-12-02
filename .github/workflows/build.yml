@@ -145,6 +145,10 @@ jobs:
           CGO_ENABLED=1 GOARCH=amd64 go build -ldflags="-s -w" -o build/bin/amd64/remna-ui .
           lipo -create -output "build/bin/Remnawave Manager.app/Contents/MacOS/remna-ui" build/bin/arm64/remna-ui build/bin/amd64/remna-ui
           chmod +x "build/bin/Remnawave Manager.app/Contents/MacOS/remna-ui"
+          APP_VER="1.1.0"
+          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            APP_VER="${GITHUB_REF_NAME#v}"
+          fi
           printf '%s\n' \
             '<?xml version="1.0" encoding="UTF-8"?>' \
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
@@ -161,7 +165,7 @@ jobs:
             '  <key>CFBundlePackageType</key>' \
             '  <string>APPL</string>' \
             '  <key>CFBundleShortVersionString</key>' \
-            '  <string>3.0.0</string>' \
+            "  <string>${APP_VER}</string>" \
             '  <key>NSHighResolutionCapable</key>' \
             '  <true/>' \
             '</dict>' \

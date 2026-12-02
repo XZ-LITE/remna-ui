@@ -126,6 +126,10 @@ export function GenerateConfig(plan: types$0.DeploymentPlan): $CancellablePromis
     });
 }
 
+export function GetAppVersion(): $CancellablePromise<string> {
+    return $Call.ByID(1780012486);
+}
+
 export function GetContainerLogs(server: types$0.SavedServer, container: string): $CancellablePromise<string> {
     return $Call.ByID(1661761289, server, container);
 }

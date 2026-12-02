@@ -183,6 +183,7 @@ const {
   AutoFixSubscriptionToken,
   UninstallStack,
   CheckAppUpdate,
+  GetAppVersion,
   ResetCircuitBreaker,
   GetVaultStatus,
   UnlockVault,
@@ -955,8 +956,17 @@ export function App() {
   const [actionLoading, setActionLoading] = useState<{ [key: string]: boolean }>({});
 
   // App Update & System Info (About Tab)
+  const [appVersion, setAppVersion] = useState<string>("1.1.0");
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateInfo, setUpdateInfo] = useState<types.AppUpdateInfo | null>(null);
+
+  useEffect(() => {
+    GetAppVersion()
+      .then((v) => {
+        if (v) setAppVersion(v);
+      })
+      .catch(() => {});
+  }, []);
 
   const handleCheckAppUpdate = async () => {
     setCheckingUpdate(true);
@@ -992,7 +1002,7 @@ export function App() {
 
   const handleCopySystemInfo = () => {
     const info = `Remnawave Deployment & Manager Suite
-Версия: 2.0.0 (Fluent Edition)
+Версия: ${appVersion} (Fluent Edition)
 Стек: Go 1.27 + Wails v3 + React 19 + TypeScript
 Платформа: ${navigator.platform || "Desktop"}
 Хранилище: ${vaultStatus?.enabled ? "Мастер-пароль (Argon2id + AES-256-GCM)" : osProtectionLabel}`;
@@ -3562,7 +3572,7 @@ export function App() {
 
                 <div className="brand-title">Remnawave</div>
 
-                <div className="brand-subtitle">Manager v3.0 Fluent</div>
+                <div className="brand-subtitle">Manager v{appVersion}</div>
 
               </div>
 
@@ -7669,7 +7679,7 @@ export function App() {
                           Remnawave Deployment & Manager Suite
                         </span>
                         <span className="preset-badge" style={{ background: "rgba(16, 185, 129, 0.15)", color: "#10b981", border: "1px solid rgba(16, 185, 129, 0.3)" }}>
-                          v2.0.0 Stable
+                          v{appVersion} Stable
                         </span>
                       </div>
                       <div style={{ fontSize: "12.5px", color: "var(--win-text-secondary)", marginTop: "3px" }}>
@@ -7740,7 +7750,7 @@ export function App() {
                       <div className="settings-card-text">
                         <div className="settings-card-title">Архитектура ядра</div>
                         <div className="settings-card-desc">
-                          Go 1.27 + Wails v2 + React 19 + TypeScript + WebView2 Mica Composition
+                          Go 1.27 + Wails v3 + React 19 + TypeScript + WebView2 Mica Composition
                         </div>
                       </div>
                     </div>
