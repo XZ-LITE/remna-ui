@@ -157,6 +157,7 @@ RAW_CLONE_URL="%s"
 mkdir -p "$SITE_DIR"
 which curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl wget unzip >/dev/null 2>&1 || true)
 which wget >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq wget curl unzip >/dev/null 2>&1 || true)
+which unzip >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq unzip >/dev/null 2>&1 || true)
 
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
@@ -242,17 +243,49 @@ FALLBACK_EOF
   fi
 
 elif [ "$TEMPLATE" != "nothing" ]; then
-  echo "Загрузка шаблона сайта-маскировки из каталога eGames..."
+  echo "Загрузка шаблона сайта-маскировки из каталога eGames (режим: ${TEMPLATE})..."
   rm -rf /tmp/decoy_tpl && mkdir -p /tmp/decoy_tpl
   DL_OK=0
-  for TPL_URL in     "https://ghfast.top/https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip"     "https://gh-proxy.com/https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip"     "https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip"; do
+  for TPL_URL in \
+    "https://ghfast.top/https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip" \
+    "https://gh-proxy.com/https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip" \
+    "https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip"; do
     if curl -fsSL --connect-timeout 10 --max-time 45 -o /tmp/decoy_tpl/tpl.zip "$TPL_URL" 2>/dev/null; then
       if [ -s /tmp/decoy_tpl/tpl.zip ] && [ "$(head -c 2 /tmp/decoy_tpl/tpl.zip)" = "PK" ]; then
         unzip -q -o /tmp/decoy_tpl/tpl.zip -d /tmp/decoy_tpl/out 2>/dev/null || true
-        TPL_DIR=$(find /tmp/decoy_tpl/out -mindepth 2 -maxdepth 2 -type d 2>/dev/null | head -n 1)
+        rm -rf /tmp/decoy_tpl/out/*/assets 2>/dev/null || true
+
+        ALL_TPLS=$(find /tmp/decoy_tpl/out -mindepth 2 -maxdepth 2 -type d -exec test -f "{}/index.html" \; -print 2>/dev/null)
+        CAT_REGEX=""
+        case "$TEMPLATE" in
+          it_corp)
+            CAT_REGEX="(hosting|cloud|tech|corp|business|agency|admin|app|saas)"
+            ;;
+          ecommerce)
+            CAT_REGEX="(shop|store|commerce|market|food|restaurant|hotel|auto|interior|beauty|multi-purpose)"
+            ;;
+          portfolio)
+            CAT_REGEX="(portfolio|resume|freelancer|photo|blog|clean-blog|personal)"
+            ;;
+        esac
+
+        TPL_DIR=""
+        if [ -n "$CAT_REGEX" ] && [ -n "$ALL_TPLS" ]; then
+          TPL_DIR=$(printf '%%s\n' "$ALL_TPLS" | grep -iE "/[^/]*${CAT_REGEX}[^/]*$" | shuf -n 1 2>/dev/null || true)
+        fi
+        if [ -z "$TPL_DIR" ] && [ -n "$ALL_TPLS" ]; then
+          TPL_DIR=$(printf '%%s\n' "$ALL_TPLS" | shuf -n 1 2>/dev/null || printf '%%s\n' "$ALL_TPLS" | head -n 1)
+        fi
+
         if [ -n "$TPL_DIR" ] && [ -d "$TPL_DIR" ]; then
+          echo "Выбран шаблон маскировки: $(basename "$TPL_DIR")"
           rm -rf "$SITE_DIR"/* 2>/dev/null || true
           cp -rf "$TPL_DIR"/* "$SITE_DIR/" 2>/dev/null || true
+          RAND_HEX=$(openssl rand -hex 6 2>/dev/null || date +%%s)
+          if [ -f "$SITE_DIR/index.html" ]; then
+            sed -i -E "s|</head>|<meta name=\"site-build\" content=\"${RAND_HEX}\"></head>|i" "$SITE_DIR/index.html" 2>/dev/null || true
+            sed -i -E "s|<body([^>]*)>|<body\1 data-ui=\"ui-${RAND_HEX}\">|i" "$SITE_DIR/index.html" 2>/dev/null || true
+          fi
           DL_OK=1
           break
         fi

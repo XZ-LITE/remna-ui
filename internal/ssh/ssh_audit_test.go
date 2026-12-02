@@ -3,6 +3,7 @@ package ssh
 import (
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -102,5 +103,26 @@ func TestSSHAudit_ParseSSHAuth(t *testing.T) {
 	auths = parseSSHAuth("secretPassword", "C:/non_existent_key_file_12345.pem")
 	if len(auths) != 1 {
 		t.Errorf("Expected fallback to 1 password auth method for invalid key, got %d", len(auths))
+	}
+}
+
+func TestBuildDecoySiteScript_TemplateCategories(t *testing.T) {
+	script := buildDecoySiteScript("/var/www/decoy", "it_corp", "")
+	if !strings.Contains(script, `TEMPLATE="it_corp"`) {
+		t.Errorf("expected TEMPLATE=it_corp in script")
+	}
+	if !strings.Contains(script, `rm -rf /tmp/decoy_tpl/out/*/assets`) {
+		t.Errorf("expected non-template assets directory cleanup")
+	}
+	if !strings.Contains(script, `(hosting|cloud|tech|corp|business|agency|admin|app|saas)`) {
+		t.Errorf("expected it_corp category regex filter")
+	}
+	if !strings.Contains(script, `shuf -n 1`) {
+		t.Errorf("expected random shuf selection instead of head -n 1")
+	}
+
+	cloneScript := buildDecoySiteScript("/var/www/decoy", "clone", "example.com")
+	if !strings.Contains(cloneScript, `RAW_CLONE_URL="https://example.com"`) {
+		t.Errorf("expected normalized clone URL")
 	}
 }
