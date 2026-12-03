@@ -12,7 +12,6 @@ import (
 
 	"io"
 	"net"
-	"net/http"
 
 	"os"
 
@@ -33,6 +32,7 @@ import (
 
 	"remna-ui/internal/generator"
 	"remna-ui/internal/types"
+	"remna-ui/internal/updater"
 	"remna-ui/internal/vault"
 
 )
@@ -2956,191 +2956,15 @@ echo "SUCCESS_UNINSTALLED"
 	return types.CommandResult{Success: true, Output: outStr}
 }
 
-const AppCurrentVersion = "1.1.1"
+const AppCurrentVersion = updater.CurrentVersion
 
-// CheckAppUpdate checks for new versions on GitHub Releases
+// CheckAppUpdate checks for new versions on GitHub Releases via internal/updater.
 func CheckAppUpdate(repo string) types.AppUpdateInfo {
-	if strings.TrimSpace(repo) == "" {
-		repo = "XZ-LITE/remna-ui"
-	}
-	repo = strings.TrimPrefix(repo, "https://github.com/")
-	repo = strings.Trim(repo, "/")
-
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo)
-	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequest("GET", apiURL, nil)
-	if err != nil {
-		return types.AppUpdateInfo{
-			CurrentVersion: AppCurrentVersion,
-			Error:          err.Error(),
-		}
-	}
-	req.Header.Set("User-Agent", "Remnawave-UI-Updater")
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return types.AppUpdateInfo{
-			CurrentVersion: AppCurrentVersion,
-			Error:          fmt.Sprintf("Не удалось связаться с GitHub: %v", err),
-		}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == 404 {
-		return types.AppUpdateInfo{
-			CurrentVersion: AppCurrentVersion,
-			Error:          "Релизы в указанном репозитории GitHub пока не найдены.",
-		}
-	}
-	if resp.StatusCode != 200 {
-		return types.AppUpdateInfo{
-			CurrentVersion: AppCurrentVersion,
-			Error:          fmt.Sprintf("GitHub ответил статусом %d", resp.StatusCode),
-		}
-	}
-
-	var ghRelease struct {
-		TagName     string `json:"tag_name"`
-		Name        string `json:"name"`
-		Body        string `json:"body"`
-		PublishedAt string `json:"published_at"`
-		HtmlURL     string `json:"html_url"`
-		Assets      []struct {
-			Name               string `json:"name"`
-			BrowserDownloadURL string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&ghRelease); err != nil {
-		return types.AppUpdateInfo{
-			CurrentVersion: AppCurrentVersion,
-			Error:          "Ошибка парсинга ответа от GitHub Releases API",
-		}
-	}
-
-	latestClean := strings.TrimPrefix(strings.TrimSpace(ghRelease.TagName), "v")
-	currentClean := strings.TrimPrefix(AppCurrentVersion, "v")
-
-	hasUpdate := isVersionNewer(latestClean, currentClean)
-
-	downloadURL := ""
-	for _, asset := range ghRelease.Assets {
-		if strings.HasSuffix(strings.ToLower(asset.Name), ".exe") {
-			downloadURL = asset.BrowserDownloadURL
-			break
-		}
-	}
-
-	return types.AppUpdateInfo{
-		CurrentVersion: AppCurrentVersion,
-		LatestVersion:  ghRelease.TagName,
-		HasUpdate:      hasUpdate,
-		ReleaseTitle:   ghRelease.Name,
-		ReleaseNotes:   ghRelease.Body,
-		PublishedAt:    ghRelease.PublishedAt,
-		DownloadURL:    downloadURL,
-		ReleaseURL:     ghRelease.HtmlURL,
-	}
-}
-
-func comparePreReleases(preA, preB string) int {
-	if preA == preB {
-		return 0
-	}
-	partsA := strings.Split(preA, ".")
-	partsB := strings.Split(preB, ".")
-	for i := 0; i < len(partsA) && i < len(partsB); i++ {
-		pA, pB := partsA[i], partsB[i]
-		if pA == pB {
-			continue
-		}
-		numA, errA := strconv.Atoi(pA)
-		numB, errB := strconv.Atoi(pB)
-		if errA == nil && errB == nil {
-			if numA > numB {
-				return 1
-			}
-			return -1
-		}
-		// Numerical identifiers always have lower precedence than non-numeric identifiers
-		if errA == nil && errB != nil {
-			return -1
-		}
-		if errA != nil && errB == nil {
-			return 1
-		}
-		// Both are string identifiers: compare lexically
-		if pA > pB {
-			return 1
-		}
-		return -1
-	}
-	if len(partsA) > len(partsB) {
-		return 1
-	}
-	if len(partsA) < len(partsB) {
-		return -1
-	}
-	return 0
+	return updater.Check(repo)
 }
 
 func isVersionNewer(latest, current string) bool {
-	splitVersion := func(v string) (string, string) {
-		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-		v = strings.TrimPrefix(v, "V")
-		// Discard build metadata after '+'
-		if idx := strings.Index(v, "+"); idx != -1 {
-			v = v[:idx]
-		}
-		pre := ""
-		if idx := strings.Index(v, "-"); idx != -1 {
-			pre = v[idx+1:]
-			v = v[:idx]
-		}
-		return v, pre
-	}
-
-	lBase, lPre := splitVersion(latest)
-	cBase, cPre := splitVersion(current)
-
-	lParts := strings.Split(lBase, ".")
-	cParts := strings.Split(cBase, ".")
-
-	maxLen := len(lParts)
-	if len(cParts) > maxLen {
-		maxLen = len(cParts)
-	}
-
-	for i := 0; i < maxLen; i++ {
-		var lNum, cNum int
-		if i < len(lParts) {
-			lNum, _ = strconv.Atoi(lParts[i])
-		}
-		if i < len(cParts) {
-			cNum, _ = strconv.Atoi(cParts[i])
-		}
-		if lNum > cNum {
-			return true
-		}
-		if lNum < cNum {
-			return false
-		}
-	}
-
-	// Base versions are equal (e.g. 2.0.0 vs 2.0.0)
-	// A normal version has greater precedence than a pre-release version
-	if cPre != "" && lPre == "" {
-		return true // latest is stable release, current is pre-release
-	}
-	if cPre == "" && lPre != "" {
-		return false // latest is pre-release, current is stable release
-	}
-	if cPre != "" && lPre != "" {
-		return comparePreReleases(lPre, cPre) > 0
-	}
-
-	return false
+	return updater.IsVersionNewer(latest, current)
 }
 
 // CleanServerDisk safely performs non-destructive cleanup of unreferenced Docker layers,

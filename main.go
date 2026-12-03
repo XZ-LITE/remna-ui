@@ -3,14 +3,17 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"remna-ui/internal/updater"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
+	updater.HandlePostUpdateStartup(os.Args)
 	if !ensurePlatformWebView() {
 		return
 	}

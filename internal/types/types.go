@@ -123,7 +123,20 @@ type AppUpdateInfo struct {
 	PublishedAt    string `json:"published_at"`
 	DownloadURL    string `json:"download_url"`
 	ReleaseURL     string `json:"release_url"`
+	AssetName      string `json:"asset_name,omitempty"`
+	AssetSize      int64  `json:"asset_size,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	CanSelfUpdate  bool   `json:"can_self_update"`
+	PlatformLabel  string `json:"platform_label,omitempty"`
 	Error          string `json:"error,omitempty"`
+}
+
+type UpdateProgressEvent struct {
+	Stage           string `json:"stage"`
+	Percent         int    `json:"percent"`
+	DownloadedBytes int64  `json:"downloaded_bytes"`
+	TotalBytes      int64  `json:"total_bytes"`
+	Message         string `json:"message"`
 }
 
 type ServerMetrics struct {

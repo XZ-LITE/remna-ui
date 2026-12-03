@@ -14,6 +14,11 @@ export class AppUpdateInfo {
     "published_at": string;
     "download_url": string;
     "release_url": string;
+    "asset_name"?: string;
+    "asset_size"?: number;
+    "sha256"?: string;
+    "can_self_update": boolean;
+    "platform_label"?: string;
     "error"?: string;
 
     /** Creates a new AppUpdateInfo instance. */
@@ -41,6 +46,9 @@ export class AppUpdateInfo {
         }
         if (!("release_url" in $$source)) {
             this["release_url"] = "";
+        }
+        if (!("can_self_update" in $$source)) {
+            this["can_self_update"] = false;
         }
 
         Object.assign(this, $$source);

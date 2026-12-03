@@ -108,6 +108,12 @@ export function DisableMasterPassword(currentPass: string): $CancellablePromise<
     });
 }
 
+export function DownloadAndInstallUpdate(downloadURL: string, expectedSHA256: string, assetName: string): $CancellablePromise<types$0.CommandResult> {
+    return $Call.ByID(2440793480, downloadURL, expectedSHA256, assetName).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 export function DownloadBackup(server: types$0.SavedServer, fileName: string): $CancellablePromise<types$0.CommandResult> {
     return $Call.ByID(953384835, server, fileName).then(($result: any) => {
         return $$createType0($result);
@@ -150,6 +156,10 @@ export function GetPanelSquads(panelURL: string, apiToken: string): $Cancellable
     return $Call.ByID(1375011728, panelURL, apiToken).then(($result: any) => {
         return $$createType13($result);
     });
+}
+
+export function GetRuntimePlatform(): $CancellablePromise<string> {
+    return $Call.ByID(1960022534);
 }
 
 export function GetSecureValue(key: string): $CancellablePromise<string> {

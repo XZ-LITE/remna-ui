@@ -184,6 +184,8 @@ const {
   UninstallStack,
   CheckAppUpdate,
   GetAppVersion,
+  GetRuntimePlatform,
+  DownloadAndInstallUpdate,
   ResetCircuitBreaker,
   GetVaultStatus,
   UnlockVault,
@@ -499,11 +501,15 @@ export function App() {
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, type, message, isExiting: false }]);
     setTimeout(() => {
-      setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, isExiting: true } : t)));
+      dismissToast(id);
     }, 3900);
+  };
+
+  const dismissToast = (id: number) => {
+    setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, isExiting: true } : t)));
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    }, 280);
   };
 
 
@@ -955,9 +961,20 @@ export function App() {
 
   const [actionLoading, setActionLoading] = useState<{ [key: string]: boolean }>({});
 
+  interface UpdateProgressState {
+    stage: string;
+    percent: number;
+    downloaded_bytes: number;
+    total_bytes: number;
+    message: string;
+  }
+
   // App Update & System Info (About Tab)
   const [appVersion, setAppVersion] = useState<string>("1.1.1");
+  const [platformLabel, setPlatformLabel] = useState<string>("Windows x64");
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressState | null>(null);
   const [updateInfo, setUpdateInfo] = useState<types.AppUpdateInfo | null>(null);
 
   useEffect(() => {
@@ -966,6 +983,20 @@ export function App() {
         if (v) setAppVersion(v);
       })
       .catch(() => {});
+    GetRuntimePlatform()
+      .then((p) => {
+        if (p) setPlatformLabel(p);
+      })
+      .catch(() => {});
+    const offUpdate = EventsOn("update:progress", (ev: UpdateProgressState) => {
+      if (ev && typeof ev.stage === "string") {
+        setUpdateProgress(ev);
+      }
+    });
+    return () => {
+      if (typeof offUpdate === "function") offUpdate();
+      else EventsOff("update:progress");
+    };
   }, []);
 
   const handleCheckAppUpdate = async () => {
@@ -973,6 +1004,9 @@ export function App() {
     try {
       const res = await CheckAppUpdate("XZ-LITE/remna-ui");
       setUpdateInfo(res);
+      if (res.platform_label) {
+        setPlatformLabel(res.platform_label);
+      }
       if (res.has_update) {
         addToast("info", `Доступна новая версия: ${res.latest_version}`);
       } else if (res.error) {
@@ -984,6 +1018,34 @@ export function App() {
       addToast("error", `Ошибка проверки: ${e}`);
     } finally {
       setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallAppUpdate = async () => {
+    if (!updateInfo?.download_url || installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateProgress({
+      stage: "downloading",
+      percent: 0,
+      downloaded_bytes: 0,
+      total_bytes: updateInfo.asset_size || 0,
+      message: "Подготовка к загрузке обновления...",
+    });
+    try {
+      const res = await DownloadAndInstallUpdate(
+        updateInfo.download_url,
+        updateInfo.sha256 || "",
+        updateInfo.asset_name || ""
+      );
+      if (res.success) {
+        addToast("success", res.output || "Обновление установлено, выполняется перезапуск...");
+      } else {
+        setInstallingUpdate(false);
+        addToast("error", res.error || "Не удалось установить обновление");
+      }
+    } catch (e: any) {
+      setInstallingUpdate(false);
+      addToast("error", `Ошибка установки обновления: ${e?.message || e}`);
     }
   };
 
@@ -2130,6 +2192,11 @@ export function App() {
 
 
     if (deployMode === "generate") {
+      setDeployedWebUrl("");
+      setDeployedSubUrl("");
+      setDeployedAdminUser("");
+      setDeployedAdminPass("");
+      setDeployedAdminMode("auto");
       try {
         const res = await GenerateConfig(plan);
         if (res.success) {
@@ -3518,7 +3585,12 @@ export function App() {
 
         {toasts.map((t) => (
 
-          <div key={t.id} className={`win-toast ${t.type} ${t.isExiting ? "win-toast-exit" : ""}`}>
+          <div
+            key={t.id}
+            className={`win-toast ${t.type} ${t.isExiting ? "win-toast-exit" : ""}`}
+            onClick={() => dismissToast(t.id)}
+            title="Нажмите, чтобы скрыть"
+          >
 
             {t.type === "success" && <CheckCircle2 size={16} color="var(--win-status-success)" />}
 
@@ -3625,6 +3697,7 @@ export function App() {
             >
               <span className="nav-item-icon"><Info size={16} /></span>
               <span>О программе</span>
+              {updateInfo?.has_update && <span className="nav-update-dot" title={`Доступна версия ${updateInfo.latest_version}`} />}
             </div>
           </WinTooltip>
         </nav>
@@ -7642,7 +7715,7 @@ export function App() {
                 <div className="page-header">
                   <h1 className="page-title">О программе</h1>
                   <p className="page-desc">
-                    Нативное десктопное приложение для управления инфраструктурой Remnawave на Windows.
+                    Нативное десктопное приложение для управления инфраструктурой Remnawave ({platformLabel}).
                   </p>
                 </div>
 
@@ -7689,7 +7762,7 @@ export function App() {
                         </span>
                       </div>
                       <div style={{ fontSize: "12.5px", color: "var(--win-text-secondary)", marginTop: "3px" }}>
-                        WinUI 3 Fluent Design Edition · Windows x64
+                        WinUI 3 Fluent Design Edition · {platformLabel}
                       </div>
                     </div>
                   </div>
@@ -7711,7 +7784,13 @@ export function App() {
                 {updateInfo && (
                   <div style={{ marginBottom: "20px" }}>
                     <InfoBar
-                      severity={updateInfo.has_update ? "info" : updateInfo.error ? "error" : "success"}
+                      severity={
+                        updateProgress?.stage === "error" || updateInfo.error
+                          ? "error"
+                          : updateInfo.has_update
+                          ? "info"
+                          : "success"
+                      }
                       title={
                         updateInfo.has_update
                           ? `Доступна новая версия: ${updateInfo.latest_version}`
@@ -7721,18 +7800,81 @@ export function App() {
                       }
                       message={
                         updateInfo.has_update ? (
-                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "4px" }}>
-                            <span>{updateInfo.release_title || "Вышло свежее обновление на GitHub."}</span>
-                            {updateInfo.release_url && (
-                              <button
-                                type="button"
-                                className="win-button"
-                                style={{ height: "26px", fontSize: "11.5px" }}
-                                onClick={() => OpenBrowserURL(updateInfo.release_url)}
-                              >
-                                <ExternalLink size={12} />
-                                <span>Открыть релиз</span>
-                              </button>
+                          <div style={{ marginTop: "6px" }}>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
+                              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                                <span>{updateInfo.release_title || "Вышло свежее обновление на GitHub."}</span>
+                                {updateInfo.asset_size ? (
+                                  <span style={{ fontSize: "11px", color: "var(--win-text-tertiary)" }}>
+                                    {(updateInfo.asset_size / (1024 * 1024)).toFixed(1)} MB
+                                  </span>
+                                ) : null}
+                                {updateInfo.sha256 && (
+                                  <span
+                                    style={{
+                                      fontSize: "10.5px",
+                                      padding: "1px 6px",
+                                      borderRadius: "4px",
+                                      background: "rgba(16, 185, 129, 0.12)",
+                                      color: "#34d399",
+                                      border: "1px solid rgba(16, 185, 129, 0.25)",
+                                    }}
+                                    title={`SHA-256: ${updateInfo.sha256}`}
+                                  >
+                                    SHA-256 проверен
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                                {updateInfo.can_self_update && updateInfo.download_url && (
+                                  <button
+                                    type="button"
+                                    className="win-button primary"
+                                    disabled={installingUpdate}
+                                    style={{ height: "28px", fontSize: "12px" }}
+                                    onClick={handleInstallAppUpdate}
+                                  >
+                                    <Download size={13} />
+                                    <span>{installingUpdate ? "Обновление..." : "Обновить сейчас"}</span>
+                                  </button>
+                                )}
+                                {updateInfo.release_url && (
+                                  <button
+                                    type="button"
+                                    className="win-button"
+                                    disabled={installingUpdate}
+                                    style={{ height: "28px", fontSize: "12px" }}
+                                    onClick={() => OpenBrowserURL(updateInfo.release_url)}
+                                  >
+                                    <ExternalLink size={12} />
+                                    <span>Открыть релиз</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {updateProgress && (installingUpdate || updateProgress.stage === "error" || updateProgress.stage === "restarting") && (
+                              <div className="update-progress-wrap">
+                                <div className="update-progress-meta">
+                                  <span>{updateProgress.message}</span>
+                                  <span>{updateProgress.percent}%</span>
+                                </div>
+                                <div className="update-progress-track">
+                                  <div
+                                    className="update-progress-fill"
+                                    style={{
+                                      width: `${Math.max(0, Math.min(100, updateProgress.percent))}%`,
+                                      background: updateProgress.stage === "error" ? "var(--win-status-danger)" : undefined,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {updateInfo.release_notes && (
+                              <div className="update-release-notes">
+                                {updateInfo.release_notes}
+                              </div>
                             )}
                           </div>
                         ) : updateInfo.error ? (

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	runtimeOS "runtime"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"remna-ui/internal/admin"
@@ -15,6 +16,7 @@ import (
 	"remna-ui/internal/remnawave"
 	"remna-ui/internal/ssh"
 	"remna-ui/internal/types"
+	"remna-ui/internal/updater"
 )
 
 // App struct
@@ -333,11 +335,32 @@ func (a *App) UninstallStack(server types.SavedServer, purgeData bool) types.Com
 }
 
 func (a *App) CheckAppUpdate(repo string) types.AppUpdateInfo {
-	return admin.CheckAppUpdate(repo)
+	return updater.Check(repo)
 }
 
 func (a *App) GetAppVersion() string {
-	return admin.AppCurrentVersion
+	return updater.CurrentVersion
+}
+
+func (a *App) GetRuntimePlatform() string {
+	return updater.GetPlatformLabel()
+}
+
+func (a *App) DownloadAndInstallUpdate(downloadURL, expectedSHA256, assetName string) types.CommandResult {
+	res := updater.DownloadAndInstall(downloadURL, expectedSHA256, assetName, func(ev types.UpdateProgressEvent) {
+		if app := application.Get(); app != nil {
+			app.Event.Emit("update:progress", ev)
+		}
+	})
+	if res.Success {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			if app := application.Get(); app != nil {
+				app.Quit()
+			}
+		}()
+	}
+	return res
 }
 
 func (a *App) GetVaultStatus() types.VaultStatus {
