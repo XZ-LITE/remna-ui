@@ -20,7 +20,7 @@ import (
 )
 
 // CurrentVersion defines the single canonical version compiled into Remnawave UI.
-const CurrentVersion = "1.1.1"
+const CurrentVersion = "1.1.2"
 
 const (
 	defaultRepo         = "XZ-LITE/remna-ui"
@@ -531,7 +531,7 @@ func HandlePostUpdateStartup(args []string) {
 		if strings.HasPrefix(arg, "--wait-pid=") {
 			pidStr := strings.TrimPrefix(arg, "--wait-pid=")
 			if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 && pid != os.Getpid() {
-				waitForPIDExit(pid, 6*time.Second)
+				waitForPIDExit(pid, 15*time.Second)
 			}
 			break
 		}

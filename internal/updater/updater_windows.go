@@ -62,7 +62,7 @@ func spawnUpdatedExecutable(target string, oldPID int) error {
 	cmd := exec.Command(target, fmt.Sprintf("--wait-pid=%d", oldPID))
 	cmd.Dir = filepath.Dir(target)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS,
+		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP,
 	}
 	return cmd.Start()
 }
@@ -80,9 +80,16 @@ func waitForPIDExit(pid int, timeout time.Duration) {
 		ms = 5000
 	}
 	_, _ = windows.WaitForSingleObject(h, ms)
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond)
 }
 
 func cleanupOldArtifacts(exePath string) {
-	_ = os.Remove(exePath + ".old")
+	oldPath := exePath + ".old"
+	for i := 0; i < 12; i++ {
+		err := os.Remove(oldPath)
+		if err == nil || os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
 }

@@ -137,6 +137,7 @@ import * as AppBindings from "../bindings/remna-ui/app";
 import * as types from "../bindings/remna-ui/internal/types/models";
 import { ServerCard } from "./components/servers/ServerCard";
 import { PasswordInput } from "./components/ui/PasswordInput";
+import { ReleaseNotesView } from "./components/ui/ReleaseNotesView";
 import { Events } from "@wailsio/runtime";
 
 const {
@@ -970,7 +971,7 @@ export function App() {
   }
 
   // App Update & System Info (About Tab)
-  const [appVersion, setAppVersion] = useState<string>("1.1.1");
+  const [appVersion, setAppVersion] = useState<string>("1.1.2");
   const [platformLabel, setPlatformLabel] = useState<string>("Windows x64");
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
@@ -7782,109 +7783,112 @@ export function App() {
                 </div>
 
                 {updateInfo && (
-                  <div style={{ marginBottom: "20px" }}>
-                    <InfoBar
-                      severity={
-                        updateProgress?.stage === "error" || updateInfo.error
-                          ? "error"
-                          : updateInfo.has_update
-                          ? "info"
-                          : "success"
-                      }
-                      title={
-                        updateInfo.has_update
-                          ? `Доступна новая версия: ${updateInfo.latest_version}`
-                          : updateInfo.error
-                          ? "Ошибка проверки обновлений"
-                          : "У вас установлена последняя версия"
-                      }
-                      message={
-                        updateInfo.has_update ? (
-                          <div style={{ marginTop: "6px" }}>
-                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
-                              <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                                <span>{updateInfo.release_title || "Вышло свежее обновление на GitHub."}</span>
-                                {updateInfo.asset_size ? (
-                                  <span style={{ fontSize: "11px", color: "var(--win-text-tertiary)" }}>
-                                    {(updateInfo.asset_size / (1024 * 1024)).toFixed(1)} MB
-                                  </span>
-                                ) : null}
-                                {updateInfo.sha256 && (
-                                  <span
-                                    style={{
-                                      fontSize: "10.5px",
-                                      padding: "1px 6px",
-                                      borderRadius: "4px",
-                                      background: "rgba(16, 185, 129, 0.12)",
-                                      color: "#34d399",
-                                      border: "1px solid rgba(16, 185, 129, 0.25)",
-                                    }}
-                                    title={`SHA-256: ${updateInfo.sha256}`}
-                                  >
-                                    SHA-256 проверен
-                                  </span>
-                                )}
-                              </div>
-                              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                                {updateInfo.can_self_update && updateInfo.download_url && (
-                                  <button
-                                    type="button"
-                                    className="win-button primary"
-                                    disabled={installingUpdate}
-                                    style={{ height: "28px", fontSize: "12px" }}
-                                    onClick={handleInstallAppUpdate}
-                                  >
-                                    <Download size={13} />
-                                    <span>{installingUpdate ? "Обновление..." : "Обновить сейчас"}</span>
-                                  </button>
-                                )}
-                                {updateInfo.release_url && (
-                                  <button
-                                    type="button"
-                                    className="win-button"
-                                    disabled={installingUpdate}
-                                    style={{ height: "28px", fontSize: "12px" }}
-                                    onClick={() => OpenBrowserURL(updateInfo.release_url)}
-                                  >
-                                    <ExternalLink size={12} />
-                                    <span>Открыть релиз</span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {updateProgress && (installingUpdate || updateProgress.stage === "error" || updateProgress.stage === "restarting") && (
-                              <div className="update-progress-wrap">
-                                <div className="update-progress-meta">
-                                  <span>{updateProgress.message}</span>
-                                  <span>{updateProgress.percent}%</span>
-                                </div>
-                                <div className="update-progress-track">
-                                  <div
-                                    className="update-progress-fill"
-                                    style={{
-                                      width: `${Math.max(0, Math.min(100, updateProgress.percent))}%`,
-                                      background: updateProgress.stage === "error" ? "var(--win-status-danger)" : undefined,
-                                    }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-
-                            {updateInfo.release_notes && (
-                              <div className="update-release-notes">
-                                {updateInfo.release_notes}
-                              </div>
-                            )}
+                  updateInfo.has_update ? (
+                    <div className="update-card">
+                      <div className="update-card-header">
+                        <div className="update-card-brand">
+                          <div className="update-card-icon">
+                            <Download size={19} />
                           </div>
-                        ) : updateInfo.error ? (
-                          updateInfo.error
-                        ) : (
-                          "Все компоненты системы и драйверы актуальны."
-                        )
-                      }
-                    />
-                  </div>
+                          <div>
+                            <div className="update-card-title-row">
+                              <span className="update-card-title">Доступно обновление</span>
+                              <span className="update-version-pill">{updateInfo.latest_version}</span>
+                            </div>
+                            <div className="update-meta-row">
+                              {updateInfo.published_at && (
+                                <>
+                                  <span>
+                                    Выпущено{" "}
+                                    {new Date(updateInfo.published_at).toLocaleDateString("ru-RU", {
+                                      day: "numeric",
+                                      month: "short",
+                                      year: "numeric",
+                                    })}
+                                  </span>
+                                </>
+                              )}
+                              {updateInfo.asset_size ? (
+                                <>
+                                  <span className="update-meta-sep">·</span>
+                                  <span>{(updateInfo.asset_size / (1024 * 1024)).toFixed(1)} MB</span>
+                                </>
+                              ) : null}
+                              {updateInfo.sha256 && (
+                                <>
+                                  <span className="update-meta-sep">·</span>
+                                  <span className="update-sha-pill" title={`SHA-256: ${updateInfo.sha256}`}>
+                                    <ShieldCheck size={12} />
+                                    <span>SHA-256 проверен</span>
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="update-card-actions">
+                          {updateInfo.can_self_update && updateInfo.download_url && (
+                            <button
+                              type="button"
+                              className="win-button primary"
+                              disabled={installingUpdate}
+                              style={{ height: "32px", fontSize: "12.5px" }}
+                              onClick={handleInstallAppUpdate}
+                            >
+                              <Download size={14} />
+                              <span>{installingUpdate ? "Обновление..." : "Обновить сейчас"}</span>
+                            </button>
+                          )}
+                          {updateInfo.release_url && (
+                            <button
+                              type="button"
+                              className="win-button"
+                              disabled={installingUpdate}
+                              style={{ height: "32px", fontSize: "12.5px" }}
+                              onClick={() => OpenBrowserURL(updateInfo.release_url)}
+                            >
+                              <ExternalLink size={13} />
+                              <span>GitHub</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {updateProgress && (installingUpdate || updateProgress.stage === "error" || updateProgress.stage === "restarting") && (
+                        <div className="update-progress-wrap">
+                          <div className="update-progress-meta">
+                            <span>{updateProgress.message}</span>
+                            <span>{updateProgress.percent}%</span>
+                          </div>
+                          <div className="update-progress-track">
+                            <div
+                              className="update-progress-fill"
+                              style={{
+                                width: `${Math.max(0, Math.min(100, updateProgress.percent))}%`,
+                                background: updateProgress.stage === "error" ? "var(--win-status-danger)" : undefined,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {updateInfo.release_notes && (
+                        <ReleaseNotesView
+                          markdown={updateInfo.release_notes}
+                          onOpenLink={(url) => OpenBrowserURL(url)}
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ marginBottom: "20px" }}>
+                      <InfoBar
+                        severity={updateInfo.error ? "error" : "success"}
+                        title={updateInfo.error ? "Ошибка проверки обновлений" : "У вас установлена последняя версия"}
+                        message={updateInfo.error ? updateInfo.error : "Все компоненты системы и драйверы актуальны."}
+                      />
+                    </div>
+                  )
                 )}
 
                 {/* Specification Group */}

@@ -48,7 +48,10 @@ jobs:
           npm run build
 
       - name: Run Go Unit Tests
-        run: go test ./internal/admin ./internal/crypto ./internal/dns ./internal/generator ./internal/probe ./internal/ssh ./internal/vault
+        run: go test ./internal/admin ./internal/crypto ./internal/dns ./internal/generator ./internal/probe ./internal/ssh ./internal/updater ./internal/vault
+
+      - name: Generate Windows Resources
+        run: wails3 generate syso -arch amd64 -icon build/windows/icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.json -out rsrc_windows_amd64.syso
 
       - name: Build Windows Executable
         shell: pwsh
@@ -95,7 +98,7 @@ jobs:
           npm run build
 
       - name: Run Go Unit Tests
-        run: go test ./internal/admin ./internal/crypto ./internal/dns ./internal/generator ./internal/probe ./internal/ssh ./internal/vault
+        run: go test ./internal/admin ./internal/crypto ./internal/dns ./internal/generator ./internal/probe ./internal/ssh ./internal/updater ./internal/vault
 
       - name: Build Linux Binary
         run: |
@@ -136,7 +139,7 @@ jobs:
           npm run build
 
       - name: Run Go Unit Tests
-        run: go test ./internal/admin ./internal/crypto ./internal/dns ./internal/generator ./internal/probe ./internal/ssh ./internal/vault
+        run: go test ./internal/admin ./internal/crypto ./internal/dns ./internal/generator ./internal/probe ./internal/ssh ./internal/updater ./internal/vault
 
       - name: Build macOS Universal App Bundle
         run: |
@@ -145,7 +148,7 @@ jobs:
           CGO_ENABLED=1 GOARCH=amd64 go build -ldflags="-s -w" -o build/bin/amd64/remna-ui .
           lipo -create -output "build/bin/Remnawave Manager.app/Contents/MacOS/remna-ui" build/bin/arm64/remna-ui build/bin/amd64/remna-ui
           chmod +x "build/bin/Remnawave Manager.app/Contents/MacOS/remna-ui"
-          APP_VER="1.1.1"
+          APP_VER="1.1.2"
           if [[ "${GITHUB_REF_NAME}" == v* ]]; then
             APP_VER="${GITHUB_REF_NAME#v}"
           fi

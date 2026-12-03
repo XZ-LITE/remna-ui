@@ -1,15 +1,17 @@
 {
 	"fixed": {
-		"file_version": "{{.Info.ProductVersion}}"
+		"file_version": "1.1.2.0",
+		"product_version": "1.1.2.0"
 	},
 	"info": {
-		"0000": {
-			"ProductVersion": "{{.Info.ProductVersion}}",
-			"CompanyName": "{{.Info.CompanyName}}",
-			"FileDescription": "{{.Info.ProductName}}",
-			"LegalCopyright": "{{.Info.Copyright}}",
-			"ProductName": "{{.Info.ProductName}}",
-			"Comments": "{{.Info.Comments}}"
+		"0409": {
+			"ProductVersion": "1.1.2",
+			"FileVersion": "1.1.2",
+			"CompanyName": "XZ-LITE",
+			"FileDescription": "Remnawave Deployment & Manager Suite",
+			"LegalCopyright": "Copyright (c) 2026 XZ-LITE",
+			"ProductName": "Remnawave Manager",
+			"Comments": "Remnawave Deployment & Manager Suite"
 		}
 	}
 }

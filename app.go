@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/url"
+	"os"
 	"os/exec"
 	runtimeOS "runtime"
 	"strings"
@@ -358,6 +359,9 @@ func (a *App) DownloadAndInstallUpdate(downloadURL, expectedSHA256, assetName st
 			if app := application.Get(); app != nil {
 				app.Quit()
 			}
+			// Fallback ensures the old PID releases the SingleInstance mutex and .old lock cleanly.
+			time.Sleep(2 * time.Second)
+			os.Exit(0)
 		}()
 	}
 	return res

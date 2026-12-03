@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"remna-ui/internal/types"
 )
@@ -218,5 +221,24 @@ func TestDownloadAndInstall_FullTempBinarySwap(t *testing.T) {
 				t.Fatalf("expected backup v1-binary at .old, got %q err=%v", string(oldGot), err)
 			}
 		}
+	}
+}
+
+func TestWaitForPIDExit_WaitsForRealProcess(t *testing.T) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd.exe", "/c", "ping -n 2 127.0.0.1 >nul")
+	} else {
+		cmd = exec.Command("sh", "-c", "sleep 0.3")
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("failed to start helper process: %v", err)
+	}
+	start := time.Now()
+	waitForPIDExit(cmd.Process.Pid, 5*time.Second)
+	elapsed := time.Since(start)
+	_ = cmd.Wait()
+	if elapsed < 200*time.Millisecond {
+		t.Fatalf("expected waitForPIDExit to wait until helper exited, returned too quickly: %v", elapsed)
 	}
 }
