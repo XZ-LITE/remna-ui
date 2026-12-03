@@ -165,6 +165,7 @@ export const WinActionMenu: React.FC<WinActionMenuProps> = ({
   return createPortal(
     <div
       ref={menuRef}
+      role="menu"
       className={`server-more-menu placement-${placement} ${isClosing ? "exiting" : ""}`}
       style={{
         top: `${coords.top}px`,

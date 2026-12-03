@@ -1835,7 +1835,7 @@ input::-webkit-credentials-auto-fill-button {
   overflow-x: hidden;
   padding: 5px;
   border-radius: 8px;
-  background: rgba(26, 30, 40, 0.96);
+  background: rgba(22, 26, 36, 0.99);
   backdrop-filter: blur(28px);
   -webkit-backdrop-filter: blur(28px);
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -3329,7 +3329,7 @@ textarea.win-input {
 
 .win-toast-container {
   position: fixed;
-  bottom: 24px;
+  bottom: 74px;
   right: 24px;
   display: flex;
   flex-direction: column;
@@ -4652,7 +4652,7 @@ textarea.win-input {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 380px;
+  max-height: min(460px, calc(100vh - 24px));
   overflow-y: auto;
   transform-origin: top right;
   animation: win-select-enter-bottom 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;

@@ -82,3 +82,17 @@ func TestRenderAllInOneStealthCompose_HostGateway(t *testing.T) {
 		t.Errorf("Expected host.docker.internal:host-gateway in All-in-One compose")
 	}
 }
+
+func TestRenderNginxConf_CamoNoRedirectLoop(t *testing.T) {
+	for _, conf := range []string{
+		RenderNginxConf("panel.example.com", "sub.example.com", true, "secret_gate", true),
+		RenderStealthNginxConf("panel.example.com", "sub.example.com", "decoy.example.com", "secret_gate", true),
+	} {
+		if strings.Contains(conf, "try_files $uri $uri/ /index.html =404;") {
+			t.Errorf("Expected non-looping try_files in @camo, got loop back to /index.html:\n%s", conf)
+		}
+		if !strings.Contains(conf, "rewrite ^ /index.html break;") {
+			t.Errorf("Expected @camo_index rewrite break in Nginx config:\n%s", conf)
+		}
+	}
+}

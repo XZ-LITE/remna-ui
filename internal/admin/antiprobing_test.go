@@ -29,4 +29,7 @@ func TestBuildAntiProbingScript(t *testing.T) {
 	if !strings.Contains(script, "ip6tables -P INPUT DROP") {
 		t.Errorf("expected IPv6 stealth DROP")
 	}
+	if !strings.Contains(script, "! command -v ufw") {
+		t.Errorf("expected ufw guard before installing iptables-persistent")
+	}
 }

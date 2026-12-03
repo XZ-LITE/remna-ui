@@ -15,6 +15,9 @@ interface InspectLogsModalProps {
   onCopy: (text: string, label: string) => void;
 }
 
+const stripAnsi = (raw: string): string =>
+  raw.replace(/\u001b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, "");
+
 export const InspectLogsModal: React.FC<InspectLogsModalProps> = ({
   server,
   container,
@@ -27,16 +30,18 @@ export const InspectLogsModal: React.FC<InspectLogsModalProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
 
+  const cleanLogs = useMemo(() => stripAnsi(logs), [logs]);
+
   const filteredLogs = useMemo(() => {
-    if (!searchQuery.trim()) return logs;
+    if (!searchQuery.trim()) return cleanLogs;
     const q = searchQuery.toLowerCase();
-    return logs
+    return cleanLogs
       .split("\n")
       .filter((line) => line.toLowerCase().includes(q))
       .join("\n");
-  }, [logs, searchQuery]);
+  }, [cleanLogs, searchQuery]);
 
-  const totalLines = useMemo(() => logs.split("\n").length, [logs]);
+  const totalLines = useMemo(() => cleanLogs.split("\n").length, [cleanLogs]);
 
   return (
     <WinModal isOpen={true} onClose={onClose} dialogClassName="inspect-logs-dialog">
@@ -107,7 +112,7 @@ export const InspectLogsModal: React.FC<InspectLogsModalProps> = ({
           <button
             className="win-button"
             style={{ height: "28px", fontSize: "11.5px" }}
-            onClick={() => onCopy(logs, "Логи контейнера")}
+            onClick={() => onCopy(cleanLogs, "Логи контейнера")}
           >
             <Copy size={12} />
             <span>Копировать</span>

@@ -155,9 +155,11 @@ TEMPLATE="%s"
 RAW_CLONE_URL="%s"
 
 mkdir -p "$SITE_DIR"
-which curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl wget unzip >/dev/null 2>&1 || true)
-which wget >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq wget curl unzip >/dev/null 2>&1 || true)
-which unzip >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq unzip >/dev/null 2>&1 || true)
+command -v curl >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -qq curl wget unzip >/dev/null 2>&1 || true)
+command -v wget >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -qq wget curl unzip >/dev/null 2>&1 || true)
+if ! command -v unzip >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -qq unzip >/dev/null 2>&1 || true
+fi
 
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
@@ -247,12 +249,16 @@ elif [ "$TEMPLATE" != "nothing" ]; then
   rm -rf /tmp/decoy_tpl && mkdir -p /tmp/decoy_tpl
   DL_OK=0
   for TPL_URL in \
+    "https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip" \
     "https://ghfast.top/https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip" \
-    "https://gh-proxy.com/https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip" \
-    "https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip"; do
-    if curl -fsSL --connect-timeout 10 --max-time 45 -o /tmp/decoy_tpl/tpl.zip "$TPL_URL" 2>/dev/null; then
+    "https://gh-proxy.com/https://github.com/eGamesAPI/simple-web-templates/archive/6b7690b37af85c35117b6da65a36b1b3e0503477.zip"; do
+    if curl -fsSL --connect-timeout 10 --max-time 180 -o /tmp/decoy_tpl/tpl.zip "$TPL_URL" 2>/dev/null; then
       if [ -s /tmp/decoy_tpl/tpl.zip ] && [ "$(head -c 2 /tmp/decoy_tpl/tpl.zip)" = "PK" ]; then
-        unzip -q -o /tmp/decoy_tpl/tpl.zip -d /tmp/decoy_tpl/out 2>/dev/null || true
+        if command -v unzip >/dev/null 2>&1; then
+          unzip -q -o /tmp/decoy_tpl/tpl.zip -d /tmp/decoy_tpl/out 2>/dev/null || true
+        elif command -v python3 >/dev/null 2>&1; then
+          python3 -m zipfile -e /tmp/decoy_tpl/tpl.zip /tmp/decoy_tpl/out 2>/dev/null || true
+        fi
         rm -rf /tmp/decoy_tpl/out/*/assets 2>/dev/null || true
 
         ALL_TPLS=$(find /tmp/decoy_tpl/out -mindepth 2 -maxdepth 2 -type d -exec test -f "{}/index.html" \; -print 2>/dev/null)
@@ -494,7 +500,7 @@ sysctl --system >/dev/null 2>&1 || sysctl -p /etc/sysctl.d/99-remna-bbr.conf >/d
 		if sshPortToAllow <= 0 {
 			sshPortToAllow = 22
 		}
-		ufwCmd := "command -v ufw >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null 2>&1 || true); "
+		ufwCmd := "command -v ufw >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -qq >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -qq ufw >/dev/null 2>&1 || true); "
 		ufwCmd += fmt.Sprintf("if command -v ufw >/dev/null 2>&1; then ufw allow %d/tcp; ufw allow 80/tcp; ufw allow 443/tcp; ", sshPortToAllow)
 		if sshPortToAllow != 22 {
 			ufwCmd += "ufw allow 22/tcp; "
@@ -1090,7 +1096,7 @@ if ! command -v nginx >/dev/null 2>&1 || ! command -v certbot >/dev/null 2>&1 ||
     if ! fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 && ! fuser /var/lib/dpkg/lock >/dev/null 2>&1; then break; fi
     sleep 2
   done
-  apt-get update -y && apt-get install -y nginx certbot openssl curl wget unzip || true
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -y && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y nginx certbot openssl curl wget unzip || true
 fi
 
 # 2. Setup decoy website content
@@ -1438,13 +1444,19 @@ fi
 		emitLog("step", "Загрузка кастомного ядра Xray (Jolymmiles Anti-TSPU с поддержкой MLKEM768)...")
 		xrayCoreCmd := fmt.Sprintf(`
 mkdir -p %s /tmp/xray_dl
-which unzip >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq unzip curl >/dev/null 2>&1 || true)
+if ! command -v unzip >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -qq unzip curl >/dev/null 2>&1 || true
+fi
 CORE_OK=0
-for PREFIX in "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.net/" ""; do
+for PREFIX in "" "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.net/"; do
   URL="${PREFIX}https://github.com/Jolymmiles/Xray-core/releases/download/v26.9.5-0936/Xray-linux-64.zip"
-  if curl -fsSL --connect-timeout 8 --max-time 60 -o /tmp/xray_dl/xray.zip "$URL" 2>/dev/null; then
+  if curl -fsSL --connect-timeout 8 --max-time 90 -o /tmp/xray_dl/xray.zip "$URL" 2>/dev/null; then
     if [ -s /tmp/xray_dl/xray.zip ] && [ "$(head -c 2 /tmp/xray_dl/xray.zip)" = "PK" ]; then
-      unzip -q -o /tmp/xray_dl/xray.zip -d /tmp/xray_dl/out 2>/dev/null || true
+      if command -v unzip >/dev/null 2>&1; then
+        unzip -q -o /tmp/xray_dl/xray.zip -d /tmp/xray_dl/out 2>/dev/null || true
+      elif command -v python3 >/dev/null 2>&1; then
+        python3 -m zipfile -e /tmp/xray_dl/xray.zip /tmp/xray_dl/out 2>/dev/null || true
+      fi
       if [ -f /tmp/xray_dl/out/xray ]; then
         mv -f /tmp/xray_dl/out/xray %s/xray-custom
         chmod +x %s/xray-custom

@@ -956,7 +956,7 @@ export function App() {
   const [actionLoading, setActionLoading] = useState<{ [key: string]: boolean }>({});
 
   // App Update & System Info (About Tab)
-  const [appVersion, setAppVersion] = useState<string>("1.1.0");
+  const [appVersion, setAppVersion] = useState<string>("1.1.1");
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateInfo, setUpdateInfo] = useState<types.AppUpdateInfo | null>(null);
 
@@ -6743,14 +6743,18 @@ export function App() {
 
                           <div>
                             <div className="hero-success-title">
-                              {preset === "node-only"
+                              {deployMode === "generate"
+                                ? "Конфигурационные файлы успешно сгенерированы!"
+                                : preset === "node-only"
                                 ? "Xray Reality Нода успешно развернута!"
                                 : preset === "all-in-one"
                                 ? "Стек Remnawave (Панель + Нода) успешно развернут!"
                                 : "Панель Remnawave успешно развернута!"}
                             </div>
                             <div className="hero-success-desc">
-                              {preset === "node-only"
+                              {deployMode === "generate"
+                                ? "Архитектура подготовлена в выбранной папке: перенесите файлы на VPS и выполните ./deploy.sh."
+                                : preset === "node-only"
                                 ? "Контейнер remnanode запущен, защита от ТСПУ активна, нода подключена к панели."
                                 : preset === "all-in-one"
                                 ? "Весь стек развернут, база данных настроена, Reality нода привязана к панели."
@@ -6762,7 +6766,7 @@ export function App() {
 
 
 
-                        {deployedWebUrl && preset !== "node-only" && (
+                        {deployMode !== "generate" && deployedWebUrl && preset !== "node-only" && (
 
                           <div className="hero-link-box">
 
@@ -6796,7 +6800,7 @@ export function App() {
 
                         )}
 
-                        {(deployedAdminUser || deployedAdminPass || deployedSubUrl) && preset !== "node-only" && deployedAdminMode !== "manual" && (
+                        {deployMode !== "generate" && (deployedAdminUser || deployedAdminPass || deployedSubUrl) && preset !== "node-only" && deployedAdminMode !== "manual" && (
                           <div
                             style={{
                               margin: "12px 0",
@@ -6914,7 +6918,7 @@ export function App() {
                           </div>
                         )}
 
-                        {deployedAdminMode === "manual" && preset !== "node-only" && (
+                        {deployMode !== "generate" && deployedAdminMode === "manual" && preset !== "node-only" && (
                           <div
                             style={{
                               margin: "12px 0",
@@ -7020,7 +7024,7 @@ export function App() {
 
                         <div className="hero-actions-row">
 
-                          {deployedWebUrl && preset !== "node-only" && (
+                          {deployMode !== "generate" && deployedWebUrl && preset !== "node-only" && (
 
                             <button
 
@@ -7500,7 +7504,8 @@ export function App() {
                       </div>
                       <div className="settings-card-action">
                         <WinSelect
-                          style={{ minWidth: "200px" }}
+                          style={{ minWidth: "235px" }}
+                          minMenuWidth="250px"
                           value={startupTab}
                           onChange={(val) => setStartupTab(val as "wizard" | "servers" | "last")}
                           options={[
@@ -7524,7 +7529,8 @@ export function App() {
                       </div>
                       <div className="settings-card-action">
                         <WinSelect
-                          style={{ minWidth: "200px" }}
+                          style={{ minWidth: "235px" }}
+                          minMenuWidth="250px"
                           value={serverCardsMode}
                           onChange={(val) => setServerCardsMode(val as "expanded" | "collapsed" | "remember")}
                           options={[

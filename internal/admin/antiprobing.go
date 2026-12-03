@@ -63,7 +63,7 @@ func BuildAntiProbingScript(panelIP string, clientPorts []int, hideNodePort, ste
 	cleanPanelIP := strings.TrimSpace(panelIP)
 
 	var sb strings.Builder
-	sb.WriteString("#!/bin/bash\nset -e\n\n")
+	sb.WriteString("#!/bin/bash\nset -e\nexport PATH=\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH\"\n\n")
 
 	// 0. Anti-lockout safeguard: ensure SSH port is allowed in main INPUT chain
 	sb.WriteString("# 0. Anti-lockout safeguard for SSH session\n")
@@ -145,6 +145,9 @@ func BuildAntiProbingScript(panelIP string, clientPorts []int, hideNodePort, ste
 	// 7. Stealth DROP (Eliminate TCP RST fingerprint)
 	if stealthDrop {
 		sb.WriteString("# 7. Stealth DROP Policy (anti-RST fingerprint)\n")
+		sb.WriteString("if command -v ufw >/dev/null 2>&1; then\n")
+		sb.WriteString("  ufw default deny incoming >/dev/null 2>&1 || true\n")
+		sb.WriteString("fi\n")
 		sb.WriteString("iptables -P INPUT DROP\n")
 		sb.WriteString("iptables -P FORWARD ACCEPT\n\n")
 
@@ -181,15 +184,15 @@ func BuildAntiProbingScript(panelIP string, clientPorts []int, hideNodePort, ste
 		sb.WriteString("sysctl -p /etc/sysctl.d/99-remna-bbr.conf 2>/dev/null || sysctl -w net.ipv4.tcp_congestion_control=bbr 2>/dev/null || true\n\n")
 	}
 
-	// 9. Persist rules
+	// 9. Persist rules (never install iptables-persistent if ufw is present — Debian/Ubuntu packages conflict and removing ufw resets INPUT to ACCEPT)
 	sb.WriteString("# 9. Save Rules for Reboots\n")
-	sb.WriteString("if ! command -v netfilter-persistent >/dev/null 2>&1; then\n")
+	sb.WriteString("if ! command -v ufw >/dev/null 2>&1 && ! command -v netfilter-persistent >/dev/null 2>&1; then\n")
 	sb.WriteString("  export DEBIAN_FRONTEND=noninteractive\n")
 	sb.WriteString("  if command -v apt-get >/dev/null 2>&1; then\n")
-	sb.WriteString("    apt-get update -qq >/dev/null 2>&1 || true\n")
+	sb.WriteString("    apt-get -o DPkg::Lock::Timeout=60 update -qq >/dev/null 2>&1 || true\n")
 	sb.WriteString("    echo \"iptables-persistent iptables-persistent/autosave_v4 boolean true\" | debconf-set-selections 2>/dev/null || true\n")
 	sb.WriteString("    echo \"iptables-persistent iptables-persistent/autosave_v6 boolean true\" | debconf-set-selections 2>/dev/null || true\n")
-	sb.WriteString("    apt-get install -y -qq iptables-persistent netfilter-persistent >/dev/null 2>&1 || true\n")
+	sb.WriteString("    apt-get -o DPkg::Lock::Timeout=60 install -y -qq iptables-persistent netfilter-persistent >/dev/null 2>&1 || true\n")
 	sb.WriteString("  fi\n")
 	sb.WriteString("fi\n")
 	sb.WriteString("mkdir -p /etc/iptables\n")
@@ -199,6 +202,10 @@ func BuildAntiProbingScript(panelIP string, clientPorts []int, hideNodePort, ste
 	sb.WriteString("  netfilter-persistent save 2>/dev/null || true\n")
 	sb.WriteString("  systemctl enable netfilter-persistent 2>/dev/null || true\n")
 	sb.WriteString("fi\n")
+	if stealthDrop {
+		// Re-assert INPUT DROP policy in case any package hook touched netfilter tables
+		sb.WriteString("iptables -P INPUT DROP 2>/dev/null || true\n")
+	}
 
 	return sb.String()
 }
@@ -271,6 +278,7 @@ func AuditNodeSecurity(server types.SavedServer, panelIP string) types.NodeSecur
 	defer session.Close()
 
 	auditCmd := `
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 echo "___SECTION:DOCKER___"
 docker ps --filter "name=remnanode" --format "{{.Status}}" 2>/dev/null || echo "NOT_RUNNING"
 

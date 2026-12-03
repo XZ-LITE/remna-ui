@@ -421,6 +421,73 @@ func RenderNodeCompose(nodePort int, secretKey string) string {
 `, nodePort, secretKey)
 }
 
+// buildNginxGateSnippets constructs Secret Gate, API/sub bypass, and non-looping @camo blocks for Nginx configs.
+func buildNginxGateSnippets(secretGate string, useCamouflage bool, maxAge int, realIPVar, forwardedForVar string) (gateBlock, gateCheck, camoLocation string) {
+	if secretGate == "" {
+		return "", "", ""
+	}
+	cleanGate := strings.TrimLeft(strings.TrimSpace(secretGate), "/")
+	gateBlock = fmt.Sprintf(`
+    # eGames Security Gate
+    location = /%s {
+        add_header Set-Cookie "remna_gate=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d; Secure";
+        return 302 /;
+    }
+
+    location ^~ /api/ {
+        proxy_http_version 1.1;
+        proxy_pass http://remnawave;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP %s;
+        proxy_set_header X-Forwarded-For %s;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+
+    # Public client subscription links bypass security gate
+    location ^~ /sub/ {
+        proxy_http_version 1.1;
+        proxy_pass http://remnawave;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP %s;
+        proxy_set_header X-Forwarded-For %s;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+`, cleanGate, cleanGate, maxAge, realIPVar, forwardedForVar, realIPVar, forwardedForVar)
+
+	if useCamouflage {
+		gateCheck = fmt.Sprintf(`
+        error_page 418 = @camo;
+        if ($cookie_remna_gate != "%s") {
+            return 418;
+        }`, cleanGate)
+		camoLocation = `
+    location @camo {
+        root /var/www/html;
+        try_files $uri @camo_index;
+    }
+
+    location @camo_index {
+        root /var/www/html;
+        rewrite ^ /index.html break;
+    }
+`
+	} else {
+		gateCheck = fmt.Sprintf(`
+        if ($cookie_remna_gate != "%s") {
+            return 404;
+        }`, cleanGate)
+	}
+	return gateBlock, gateCheck, camoLocation
+}
+
 func RenderNginxConf(domain, subDomain string, subEnabled bool, secretGate string, useCamouflage bool) string {
 	cleanDomain := dns.NormalizeDomain(domain)
 	cleanSub := dns.NormalizeDomain(subDomain)
@@ -469,65 +536,7 @@ server {
 `, cleanSub)
 	}
 
-	gateBlock := ""
-	gateCheck := ""
-	camoLocation := ""
-	if secretGate != "" {
-		cleanGate := strings.TrimLeft(strings.TrimSpace(secretGate), "/")
-		gateBlock = fmt.Sprintf(`
-    # eGames Security Gate
-    location = /%s {
-        add_header Set-Cookie "remna_gate=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400; Secure";
-        return 302 /;
-    }
-
-    location ^~ /api/ {
-        proxy_http_version 1.1;
-        proxy_pass http://remnawave;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-    }
-
-    # Public client subscription links bypass security gate
-    location ^~ /sub/ {
-        proxy_http_version 1.1;
-        proxy_pass http://remnawave;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-    }
-`, cleanGate, cleanGate)
-
-		if useCamouflage {
-			gateCheck = fmt.Sprintf(`
-        error_page 418 = @camo;
-        if ($cookie_remna_gate != "%s") {
-            return 418;
-        }`, cleanGate)
-			camoLocation = `
-    location @camo {
-        root /var/www/html;
-        try_files $uri $uri/ /index.html =404;
-    }
-`
-		} else {
-			gateCheck = fmt.Sprintf(`
-        if ($cookie_remna_gate != "%s") {
-            return 404;
-        }`, cleanGate)
-		}
-	}
+	gateBlock, gateCheck, camoLocation := buildNginxGateSnippets(secretGate, useCamouflage, 86400, "$remote_addr", "$proxy_add_x_forwarded_for")
 
 	return fmt.Sprintf(`map $http_upgrade $connection_upgrade {
     default upgrade;
@@ -1020,65 +1029,7 @@ func RenderStealthNginxConf(panelDomain, subDomain, decoyDomain, secretGate stri
 		cleanDecoy = cleanPanel
 	}
 
-	gateBlock := ""
-	gateCheck := ""
-	camoLocation := ""
-	if secretGate != "" {
-		cleanGate := strings.TrimLeft(strings.TrimSpace(secretGate), "/")
-		gateBlock = fmt.Sprintf(`
-    # eGames Security Gate
-    location = /%s {
-        add_header Set-Cookie "remna_gate=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000; Secure";
-        return 302 /;
-    }
-
-    location ^~ /api/ {
-        proxy_http_version 1.1;
-        proxy_pass http://remnawave;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $proxy_protocol_addr;
-        proxy_set_header X-Forwarded-For $proxy_protocol_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-    }
-
-    # Public client subscription links bypass security gate
-    location ^~ /sub/ {
-        proxy_http_version 1.1;
-        proxy_pass http://remnawave;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $proxy_protocol_addr;
-        proxy_set_header X-Forwarded-For $proxy_protocol_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-    }
-`, cleanGate, cleanGate)
-
-		if useCamouflage {
-			gateCheck = fmt.Sprintf(`
-        error_page 418 = @camo;
-        if ($cookie_remna_gate != "%s") {
-            return 418;
-        }`, cleanGate)
-			camoLocation = `
-    location @camo {
-        root /var/www/html;
-        try_files $uri $uri/ /index.html =404;
-    }
-`
-		} else {
-			gateCheck = fmt.Sprintf(`
-        if ($cookie_remna_gate != "%s") {
-            return 404;
-        }`, cleanGate)
-		}
-	}
+	gateBlock, gateCheck, camoLocation := buildNginxGateSnippets(secretGate, useCamouflage, 31536000, "$proxy_protocol_addr", "$proxy_protocol_addr")
 
 	subBlock := ""
 	if cleanSub != "" && cleanSub != cleanPanel {
