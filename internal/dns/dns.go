@@ -29,7 +29,7 @@ type dohJSONResponse struct {
 
 // NormalizeDomain strips protocol schemes, ports, and trailing paths.
 func NormalizeDomain(raw string) string {
-	d := strings.TrimSpace(raw)
+	d := strings.ToLower(strings.TrimSpace(raw))
 	d = strings.TrimPrefix(d, "https://")
 	d = strings.TrimPrefix(d, "http://")
 	if idx := strings.Index(d, "/"); idx != -1 {
@@ -39,7 +39,7 @@ func NormalizeDomain(raw string) string {
 		d = d[:idx]
 	}
 	d = strings.TrimPrefix(d, "www.")
-	return strings.ToLower(strings.TrimSpace(d))
+	return strings.TrimSpace(d)
 }
 
 // CheckDNS performs a multi-tier DNS lookup: system resolver + encrypted DoH verification

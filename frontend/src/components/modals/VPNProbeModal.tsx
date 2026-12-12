@@ -67,7 +67,7 @@ export const VPNProbeModal: React.FC<VPNProbeModalProps> = ({
   };
 
   const serverTitle = server.label || server.host;
-  const currentPort = result?.port || server.port || 443;
+  const currentPort = result?.port || ((server as any).role === "relay" && (server as any).relay_listen_port ? (server as any).relay_listen_port : 443);
   const currentDecoy = result?.decoy_domain || server.decoy_domain || server.host;
 
   return (

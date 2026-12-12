@@ -246,8 +246,7 @@ func (m *Manager) Lock() {
 }
 
 func (m *Manager) SetMasterPassword(oldPass, newPass string, reencryptFn func(decryptOld func(string) (string, error), encryptNew func(string) (string, error)) error) error {
-	cleanNew := strings.TrimSpace(newPass)
-	if len(cleanNew) < 8 {
+	if len(newPass) < 8 {
 		return errors.New("мастер-пароль должен содержать не менее 8 символов")
 	}
 
@@ -261,6 +260,7 @@ func (m *Manager) SetMasterPassword(oldPass, newPass string, reencryptFn func(de
 		m.mu.Unlock()
 		return errors.New(m.configErr)
 	}
+	var oldKeyCopy []byte
 	if m.config.Enabled {
 		salt, _ := hex.DecodeString(m.config.SaltHex)
 		storedVerifier, _ := hex.DecodeString(m.config.VerifierHex)
@@ -270,11 +270,8 @@ func (m *Manager) SetMasterPassword(oldPass, newPass string, reencryptFn func(de
 			m.mu.Unlock()
 			return errors.New("текущий мастер-пароль указан неверно")
 		}
-		crypto.Memclr(oldKey)
-	}
-
-	var oldKeyCopy []byte
-	if len(m.activeKey) > 0 {
+		oldKeyCopy = oldKey
+	} else if len(m.activeKey) > 0 {
 		oldKeyCopy = make([]byte, len(m.activeKey))
 		copy(oldKeyCopy, m.activeKey)
 	}
@@ -286,7 +283,7 @@ func (m *Manager) SetMasterPassword(oldPass, newPass string, reencryptFn func(de
 		return err
 	}
 
-	newKey := crypto.DeriveKey(cleanNew, newSalt)
+	newKey := crypto.DeriveKey(newPass, newSalt)
 	verifier := crypto.ComputeVerifier(newKey, newSalt)
 
 	decryptOld := func(raw string) (string, error) {
@@ -429,7 +426,9 @@ func (m *Manager) DisableMasterPassword(currentPass string, reencryptFn func(dec
 		m.activeKey = nil
 	}
 
-	_ = os.Remove(m.configPath())
+	if err := os.Remove(m.configPath()); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("не удалось удалить конфигурацию хранилища: %w", err)
+	}
 	m.configErr = ""
 	m.config = VaultConfigFile{
 		Enabled:         false,
@@ -444,6 +443,12 @@ func (m *Manager) SetAutoLockMinutes(mins int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.configErr != "" {
+		return errors.New(m.configErr)
+	}
+	if m.config.Enabled && !m.isUnlocked {
+		return errors.New("хранилище заблокировано — разблокируйте его перед изменением настроек")
+	}
 	if mins < 0 {
 		mins = 0
 	}

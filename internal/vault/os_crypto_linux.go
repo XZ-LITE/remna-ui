@@ -153,7 +153,7 @@ func (m *Manager) encryptOSSecret(secret string) (string, error) {
 			return prefixOS + enc, nil
 		}
 	}
-	return encryptLocalMachine(m.storeDir, getLinuxMachineID(), secret), nil
+	return encryptLocalMachine(m.storeDir, getLinuxMachineID(), secret)
 }
 
 func (m *Manager) decryptOSSecret(encrypted string) (string, error) {
@@ -169,7 +169,7 @@ func (m *Manager) decryptOSSecret(encrypted string) (string, error) {
 		return string(plain), nil
 	}
 	if strings.HasPrefix(encrypted, prefixLocal) {
-		return decryptLocalMachine(m.storeDir, getLinuxMachineID(), encrypted), nil
+		return decryptLocalMachine(m.storeDir, getLinuxMachineID(), encrypted)
 	}
 	return encrypted, nil
 }

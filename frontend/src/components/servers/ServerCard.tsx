@@ -105,6 +105,8 @@ export interface ServerCardProps {
   handleInstallWARP: (srv: types.SavedServer) => void;
   handleResetSuperadmin: (srv: types.SavedServer) => void;
   handleToggleAntiAbuse?: (srv: types.SavedServer, current: boolean) => void;
+  handleTestRelayHop?: (srv: types.SavedServer) => void;
+  handleOpenEditRelay?: (srv: types.SavedServer) => void;
 }
 
 export const ServerCard: React.FC<ServerCardProps> = memo(({
@@ -152,14 +154,18 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
   handleInstallWARP,
   handleResetSuperadmin,
   handleToggleAntiAbuse,
+  handleTestRelayHop,
+  handleOpenEditRelay,
 }) => {
                       const moreMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
-                      const webUrl = srv.role === "node" ? "" : (srv.web_url || "");
+                      const isRelay = srv.role === "relay";
+                      const webUrl = (srv.role === "node" || isRelay) ? "" : (srv.web_url || "");
 
                       const runningCount = status?.containers?.filter((c) => c.running).length || 0;
                       const totalCount = status?.containers?.length || 0;
                       const hasLocalNode = Boolean(status?.containers?.some((c) => c.name === "remnanode"));
                       const hasRunningNode = Boolean(status?.containers?.some((c) => c.name === "remnanode" && c.running));
+                      const hasRunningRelay = Boolean(status?.containers?.some((c) => c.name === "remnawave-relay" && c.running));
                       const isNodeAvailable = Boolean(hasLocalNode || status?.node_present);
                       const hasMasterContainer = Boolean(status?.containers?.some((c) => c.name === "remnawave"));
                       // isCollapsed passed via prop
@@ -169,7 +175,9 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                       // 2. Active containers detected on VPS (remnawave = panel, remnanode = node)
                       // 3. Valid web_url (only master panels have web_url)
                       // 4. Default: raw IP or server with no web_url is an Edge Node
-                      const isMaster = (srv as any).is_external_master
+                      const isMaster = isRelay
+                        ? false
+                        : (srv as any).is_external_master
                         ? true
                         : srv.role === "master"
                         ? true
@@ -196,6 +204,11 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                             return { role: "Caddy Авто-SSL & Прокси", icon: <Globe size={14} style={{ color: "#38bdf8" }} /> };
                           case "remnanode":
                             return { role: "Xray Reality Нода", icon: <Radio size={14} style={{ color: "var(--win-node-accent)" }} /> };
+                          case "remnawave-relay":
+                            return {
+                              role: (srv as any).cascade_mode === "realm" ? "Realm L4 Мост (TCP+UDP)" : "HAProxy L4 Мост (TCP/SNI)",
+                              icon: <Layers size={14} style={{ color: "#a78bfa" }} />,
+                            };
                           default:
                             return { role: "Docker Служба", icon: <Layers size={14} style={{ color: "#9ca3af" }} /> };
                         }
@@ -238,8 +251,8 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                     className={`server-accordion-chevron ${isCollapsed ? "collapsed" : "expanded"}`}
                                   />
                                 </button>
-                                <div className="server-item-icon" style={{ color: isMaster ? "var(--win-master-accent)" : "var(--win-node-accent)" }}>
-                                  {isMaster ? <Server size={22} /> : <Radio size={22} />}
+                                <div className="server-item-icon" style={{ color: isMaster ? "var(--win-master-accent)" : isRelay ? "#a78bfa" : "var(--win-node-accent)" }}>
+                                  {isMaster ? <Server size={22} /> : isRelay ? <Layers size={22} /> : <Radio size={22} />}
                                 </div>
                                 <div className="server-identity-text">
                                   <span className="server-name" title={srv.label || (privacyMode ? maskHost(srv.host) : srv.host)}>
@@ -264,12 +277,33 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                         </span>
                                       )}
                                     </>
+                                  ) : isRelay ? (
+                                    <>
+                                      <span className="server-chip relay-chip">
+                                        <Layers size={10} />
+                                        <span>{(srv as any).cascade_mode === "realm" ? "Мост Realm" : "Мост HAProxy"}</span>
+                                      </span>
+                                      {(srv as any).relay_target_host && (
+                                        <span className="server-chip relay-chain-badge" title="Маршрут каскадного моста">
+                                          <span>
+                                            :{(srv as any).relay_listen_port || 443} -&gt; {(srv as any).relay_target_label || (privacyMode ? maskHost((srv as any).relay_target_host) : (srv as any).relay_target_host)}:{(srv as any).relay_target_port || 443}
+                                          </span>
+                                        </span>
+                                      )}
+                                    </>
                                   ) : (
                                     <>
                                       <span className="server-chip node-chip">
                                         <Radio size={10} />
-                                        <span>Edge Node</span>
+                                        <span>{(srv as any).cascade_mode === "xray-bridge" ? "Split-Bridge Node" : "Edge Node"}</span>
                                       </span>
+                                      {(srv as any).cascade_mode === "xray-bridge" && (srv as any).relay_target_host && (
+                                        <span className="server-chip relay-chain-badge" title="RU Split-Bridge маршрут (geoip:ru DIRECT, мир -> Exit)">
+                                          <span>
+                                            RU -&gt; {(srv as any).relay_target_label || (privacyMode ? maskHost((srv as any).relay_target_host) : (srv as any).relay_target_host)}:{(srv as any).relay_target_port || 9999}
+                                          </span>
+                                        </span>
+                                      )}
                                       {(srv as any).parent_master_id && (
                                         <span className="server-chip parent-link-chip" title="Привязана к мастер-панели">
                                           <Server size={10} />
@@ -370,6 +404,22 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                       </button>
                                     </WinTooltip>
                                   )
+                                ) : isRelay ? (
+                                  <WinTooltip content="Проверить TCP-связность и пинг от RU-моста до зарубежной ноды">
+                                    <button
+                                      className="win-button hero-primary"
+                                      style={{
+                                        background: "rgba(167, 139, 250, 0.12)",
+                                        color: "#c4b5fd",
+                                        borderColor: "rgba(167, 139, 250, 0.3)",
+                                      }}
+                                      disabled={actionLoading[`relay-hop-${srv.id}`]}
+                                      onClick={() => handleTestRelayHop && handleTestRelayHop(srv)}
+                                    >
+                                      <Activity size={14} className={actionLoading[`relay-hop-${srv.id}`] ? "animate-spin" : ""} />
+                                      <span>Проверить Exit</span>
+                                    </button>
+                                  </WinTooltip>
                                 ) : (
                                   <WinTooltip content="Запустить диагностику и аудит защиты ноды">
                                     <button
@@ -475,6 +525,51 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                           >
                                             <Cpu size={14} style={{ color: "#a855f7" }} />
                                             <span>{status?.performance_optimized ? "Отключить RAM Boost" : "RAM Boost & Sockets"}</span>
+                                          </button>
+                                        </>
+                                      ) : isRelay ? (
+                                        <>
+                                          <button
+                                            className="server-menu-item"
+                                            onClick={() => {
+                                              setActiveServerMenu(null);
+                                              handleOpenEditRelay && handleOpenEditRelay(srv);
+                                            }}
+                                          >
+                                            <Layers size={14} style={{ color: "#a78bfa" }} />
+                                            <span>Сменить выходную ноду (Exit)</span>
+                                          </button>
+                                          <button
+                                            className="server-menu-item"
+                                            onClick={() => {
+                                              setActiveServerMenu(null);
+                                              handleOpenLogsModal(srv, "remnawave-relay");
+                                            }}
+                                          >
+                                            <TerminalIcon size={14} />
+                                            <span>Журнал логов моста</span>
+                                          </button>
+                                          <button
+                                            className="server-menu-item"
+                                            onClick={() => {
+                                              setActiveServerMenu(null);
+                                              handleRestartContainer(srv, "remnawave-relay");
+                                            }}
+                                            disabled={actionLoading[`restart-${srv.id}-remnawave-relay`]}
+                                          >
+                                            <RotateCcw size={14} />
+                                            <span>Перезапустить мост</span>
+                                          </button>
+                                          <button
+                                            className="server-menu-item"
+                                            onClick={() => {
+                                              setActiveServerMenu(null);
+                                              handleOptimizeBBR(srv);
+                                            }}
+                                            disabled={actionLoading[`bbr-${srv.id}`]}
+                                          >
+                                            <Zap size={14} />
+                                            <span>{status?.bbr_active ? "BBR уже настроен" : "Включить BBR"}</span>
                                           </button>
                                         </>
                                       ) : (
@@ -762,6 +857,33 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                       {status.backups.length}
                                     </span>
                                   )}
+                                </button>
+                              </>
+                            ) : isRelay ? (
+                              <>
+                                <button
+                                  className={`server-subtab ${currentSubTab === "overview" ? "active" : ""}`}
+                                  onClick={() => setServerSubTab((prev: any) => ({ ...prev, [srv.id]: "overview" }))}
+                                >
+                                  <Layers size={13} />
+                                  <span>Статус & Мост</span>
+                                  <span
+                                    className="server-subtab-badge"
+                                    style={{
+                                      background: hasRunningRelay
+                                        ? "rgba(16,185,129,0.2)"
+                                        : status && !status.success
+                                        ? "rgba(244,63,94,0.2)"
+                                        : "rgba(251,191,36,0.2)",
+                                      color: hasRunningRelay
+                                        ? "#34d399"
+                                        : status && !status.success
+                                        ? "#fb7185"
+                                        : "#fbbf24",
+                                    }}
+                                  >
+                                    {hasRunningRelay ? "В сети" : status && !status.success ? "Офлайн" : !status ? "Загрузка" : "Остановлен"}
+                                  </span>
                                 </button>
                               </>
                             ) : (
@@ -1443,6 +1565,97 @@ export const ServerCard: React.FC<ServerCardProps> = memo(({
                                 <div style={{ padding: "14px 18px", background: "var(--win-fill-card-secondary)", border: "1px solid var(--win-card-stroke)", borderRadius: "8px", fontSize: "12.5px", color: "var(--win-text-secondary)" }}>
                                   Статус контейнера <code>remnanode</code> недоступен, пока нет связи с сервером по SSH.
                                 </div>
+                              ) : isRelay ? (
+                                hasRunningRelay ? (
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "space-between",
+                                      alignItems: "center",
+                                      padding: "16px 18px",
+                                      background: "rgba(16, 185, 129, 0.08)",
+                                      border: "1px solid rgba(16, 185, 129, 0.25)",
+                                      borderLeft: "4px solid #10b981",
+                                      borderRadius: "8px",
+                                      flexWrap: "wrap",
+                                      gap: "12px",
+                                    }}
+                                  >
+                                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                                      <CheckCircle2 size={24} style={{ color: "#10b981", flexShrink: 0 }} />
+                                      <div>
+                                        <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--win-text-primary)" }}>
+                                          Каскадный мост ({(srv as any).cascade_mode === "realm" ? "Realm TCP+UDP" : "HAProxy TCP/SNI"}) активен
+                                        </div>
+                                        <div style={{ fontSize: "12px", color: "var(--win-text-secondary)", marginTop: "2px" }}>
+                                          Контейнер <code>remnawave-relay</code> запущен. Маршрут: <code>:{(srv as any).relay_listen_port || 443} -&gt; {(srv as any).relay_target_host || "Exit"}:{(srv as any).relay_target_port || 443}</code>.
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <div style={{ display: "flex", gap: "8px" }}>
+                                      <button
+                                        className="win-button"
+                                        style={{ height: "30px", fontSize: "12px" }}
+                                        onClick={() => handleOpenLogsModal(srv, "remnawave-relay")}
+                                      >
+                                        <TerminalIcon size={12} />
+                                        <span>Логи моста</span>
+                                      </button>
+                                      <button
+                                        className="win-button"
+                                        style={{ height: "30px", fontSize: "12px" }}
+                                        disabled={actionLoading[`restart-${srv.id}-remnawave-relay`]}
+                                        onClick={() => handleRestartContainer(srv, "remnawave-relay")}
+                                      >
+                                        <RotateCcw size={12} />
+                                        <span>Перезапустить</span>
+                                      </button>
+                                      <button
+                                        className="win-button"
+                                        style={{ height: "30px", fontSize: "12px" }}
+                                        onClick={() => handleOpenEditRelay && handleOpenEditRelay(srv)}
+                                      >
+                                        <Layers size={12} />
+                                        <span>Сменить Exit</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "space-between",
+                                      alignItems: "center",
+                                      padding: "16px 18px",
+                                      background: "rgba(251, 191, 36, 0.08)",
+                                      border: "1px solid rgba(251, 191, 36, 0.25)",
+                                      borderLeft: "4px solid #fbbf24",
+                                      borderRadius: "8px",
+                                      flexWrap: "wrap",
+                                      gap: "12px",
+                                    }}
+                                  >
+                                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                                      <AlertTriangle size={24} style={{ color: "#fbbf24", flexShrink: 0 }} />
+                                      <div>
+                                        <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--win-text-primary)" }}>
+                                          Контейнер каскадного моста remnawave-relay остановлен
+                                        </div>
+                                        <div style={{ fontSize: "12px", color: "var(--win-text-secondary)", marginTop: "2px" }}>
+                                          Проверьте логи контейнера или перезапустите мост.
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <button
+                                      className="win-button"
+                                      style={{ height: "32px", fontSize: "12px" }}
+                                      onClick={() => handleRestartContainer(srv, "remnawave-relay")}
+                                    >
+                                      <RotateCcw size={12} />
+                                      <span>Запустить мост</span>
+                                    </button>
+                                  </div>
+                                )
                               ) : hasRunningNode ? (
                                 <div
                                   style={{

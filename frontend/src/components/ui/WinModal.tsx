@@ -104,7 +104,12 @@ export const WinModal: React.FC<WinModalProps> = ({
     });
   }, []);
 
-  const handleClose = useCallback(() => {
+  const preventBackdropCloseRef = useRef(preventBackdropClose);
+  preventBackdropCloseRef.current = preventBackdropClose;
+  const closeOnEscapeRef = useRef(closeOnEscape);
+  closeOnEscapeRef.current = closeOnEscape;
+
+  const handleClose = useCallback((notifyParent = true) => {
     if (isClosingRef.current || !isRenderedRef.current) return;
     if (enterTimerRef.current !== null) {
       window.clearTimeout(enterTimerRef.current);
@@ -121,7 +126,9 @@ export const WinModal: React.FC<WinModalProps> = ({
       wasOpenRef.current = false;
       setIsRendered(false);
       setIsClosing(false);
-      onCloseRef.current();
+      if (notifyParent) {
+        onCloseRef.current();
+      }
     }, EXIT_DURATION_MS);
   }, []);
 
@@ -144,7 +151,7 @@ export const WinModal: React.FC<WinModalProps> = ({
     } else {
       wasOpenRef.current = false;
       if (isRenderedRef.current && !isClosingRef.current) {
-        handleClose();
+        handleClose(false);
       }
     }
   }, [isOpen, clearTimers, handleClose]);
@@ -163,12 +170,12 @@ export const WinModal: React.FC<WinModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (modalOpenStack[modalOpenStack.length - 1] !== id) return;
       if (e.key === "Escape" && !e.defaultPrevented) {
-        if (preventBackdropClose || !closeOnEscape) {
+        if (preventBackdropCloseRef.current || !closeOnEscapeRef.current) {
           e.preventDefault();
           triggerWobble();
         } else {
           e.preventDefault();
-          handleClose();
+          handleClose(true);
         }
         return;
       }
@@ -214,7 +221,7 @@ export const WinModal: React.FC<WinModalProps> = ({
         prev.focus();
       }
     };
-  }, [isRendered, isClosing, preventBackdropClose, closeOnEscape, handleClose, triggerWobble]);
+  }, [isRendered, isClosing, handleClose, triggerWobble]);
 
   useEffect(() => {
     return () => {

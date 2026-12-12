@@ -317,7 +317,10 @@ func ReencryptServers(decryptOld func(string) (string, error), encryptNew func(s
 		}
 		dec, err := decryptOld(val)
 		if err != nil {
-			return val, nil
+			if strings.HasPrefix(val, "enc:") {
+				return "", fmt.Errorf("не удалось перешифровать защищенное поле: %w", err)
+			}
+			return encryptNew(val)
 		}
 		return encryptNew(dec)
 	}
@@ -705,8 +708,8 @@ func CheckCircuitBreaker(serverID string) (bool, string) {
 		return true, ""
 	}
 	cbMu.RLock()
+	defer cbMu.RUnlock()
 	state, exists := cbStates[serverID]
-	cbMu.RUnlock()
 	if !exists {
 		return true, ""
 	}
@@ -781,12 +784,12 @@ func GetServerStatus(server types.SavedServer, password string) types.ServerStat
 	const warpStatusProbeCmd = `((ip link show warp >/dev/null 2>&1 || (command -v wg >/dev/null 2>&1 && wg show warp >/dev/null 2>&1)) && echo "yes") || (command -v warp-cli >/dev/null 2>&1 && warp-cli --accept-tos status 2>/dev/null | grep -qi "connected" && echo "yes") || echo "no"`
 
 	var cmd string
-	if server.Role == "node" {
-		// Lightweight interrogation optimized for Edge Nodes: avoids heavy & non-existent Postgres/Panel checks
-		cmd = `grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"'; echo "` + telemetryDelimiter + `"; free -m | awk '/^Mem:/{print $3 "|" $2}'; echo "` + telemetryDelimiter + `"; df -h / | awk 'NR==2{print $3 "|" $2 "|" $5}'; echo "` + telemetryDelimiter + `"; uptime -p 2>/dev/null || uptime; echo "` + telemetryDelimiter + `"; docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' 2>/dev/null || true; echo "` + telemetryDelimiter + `"; sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown"; echo "` + telemetryDelimiter + `"; [ -f /etc/docker/daemon.json ] && grep -q "registry-mirrors" /etc/docker/daemon.json && echo "yes" || echo "no"; echo "` + telemetryDelimiter + `"; echo ""; echo "` + telemetryDelimiter + `"; echo "0"; echo "` + telemetryDelimiter + `"; echo "0"; echo "` + telemetryDelimiter + `"; ` + warpStatusProbeCmd + `; echo "` + telemetryDelimiter + `"; echo "no"; echo "` + telemetryDelimiter + `"; awk '/^cpu /{t=$2+$3+$4+$5+$6+$7+$8+$9+$10; if(t>0) printf "%.1f", ($9*100)/t}' /proc/stat 2>/dev/null || echo "0.0"`
+	if server.Role == "node" || server.Role == "relay" {
+		// Lightweight interrogation optimized for Edge Nodes and L4 Relays: avoids heavy Postgres/Panel checks
+		cmd = `grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"'; echo "` + telemetryDelimiter + `"; free -m | awk '/^Mem:/{print $3 "|" $2}'; echo "` + telemetryDelimiter + `"; df -Ph / | awk 'NR==2{print $3 "|" $2 "|" $5}'; echo "` + telemetryDelimiter + `"; uptime -p 2>/dev/null || uptime; echo "` + telemetryDelimiter + `"; docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' 2>/dev/null || true; echo "` + telemetryDelimiter + `"; sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown"; echo "` + telemetryDelimiter + `"; [ -f /etc/docker/daemon.json ] && grep -q "registry-mirrors" /etc/docker/daemon.json && echo "yes" || echo "no"; echo "` + telemetryDelimiter + `"; echo ""; echo "` + telemetryDelimiter + `"; echo "0"; echo "` + telemetryDelimiter + `"; echo "0"; echo "` + telemetryDelimiter + `"; ` + warpStatusProbeCmd + `; echo "` + telemetryDelimiter + `"; echo "no"; echo "` + telemetryDelimiter + `"; awk '/^cpu /{t=$2+$3+$4+$5+$6+$7+$8+$9+$10; if(t>0) printf "%.1f", ($9*100)/t}' /proc/stat 2>/dev/null || echo "0.0"`
 	} else {
 		// Comprehensive interrogation for Master Panel VPS (includes Postgres DB, Backups, and Valkey Sockets)
-		cmd = `grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"'; echo "` + telemetryDelimiter + `"; free -m | awk '/^Mem:/{print $3 "|" $2}'; echo "` + telemetryDelimiter + `"; df -h / | awk 'NR==2{print $3 "|" $2 "|" $5}'; echo "` + telemetryDelimiter + `"; uptime -p 2>/dev/null || uptime; echo "` + telemetryDelimiter + `"; docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' 2>/dev/null || true; echo "` + telemetryDelimiter + `"; sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown"; echo "` + telemetryDelimiter + `"; [ -f /etc/docker/daemon.json ] && grep -q "registry-mirrors" /etc/docker/daemon.json && echo "yes" || echo "no"; echo "` + telemetryDelimiter + `"; ls -lh /opt/remnawave/backups/*.tar.gz 2>/dev/null | awk '{print $9 "|" $5 "|" $6 " " $7 " " $8}' || true; echo "` + telemetryDelimiter + `"; DB_U="postgres"; DB_N="postgres"; for ef in /opt/remnawave/panel/.env /opt/remnawave/.env /opt/remnawave/root.env; do if [ -f "$ef" ]; then u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$ef" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'\'' \r'); n=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$ef" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'\'' \r'); [ -n "$u" ] && DB_U="$u"; [ -n "$n" ] && DB_N="$n"; break; fi; done; docker exec -u postgres remnawave-db psql -U "$DB_U" -d "$DB_N" -t -A -c "SELECT COALESCE((SELECT count(*) FROM node_plugin np JOIN nodes n ON n.active_plugin_uuid = np.uuid WHERE (np.plugin_config->'torrentBlocker'->>'enabled')::boolean = true), 0) || '|' || (SELECT count(*) FROM nodes);" 2>/dev/null || echo "0|0"; echo "` + telemetryDelimiter + `"; echo ""; echo "` + telemetryDelimiter + `"; ` + warpStatusProbeCmd + `; echo "` + telemetryDelimiter + `"; ([ -f /opt/remnawave/panel/docker-compose.yml ] && grep -q "shm_size: 512mb" /opt/remnawave/panel/docker-compose.yml && grep -q "valkey.sock" /opt/remnawave/panel/docker-compose.yml && echo "yes") || ([ -f /opt/remnawave/docker-compose.yml ] && grep -q "shm_size: 512mb" /opt/remnawave/docker-compose.yml && grep -q "valkey.sock" /opt/remnawave/docker-compose.yml && echo "yes") || echo "no"; echo "` + telemetryDelimiter + `"; awk '/^cpu /{t=$2+$3+$4+$5+$6+$7+$8+$9+$10; if(t>0) printf "%.1f", ($9*100)/t}' /proc/stat 2>/dev/null || echo "0.0"`
+		cmd = `grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2 | tr -d '"'; echo "` + telemetryDelimiter + `"; free -m | awk '/^Mem:/{print $3 "|" $2}'; echo "` + telemetryDelimiter + `"; df -Ph / | awk 'NR==2{print $3 "|" $2 "|" $5}'; echo "` + telemetryDelimiter + `"; uptime -p 2>/dev/null || uptime; echo "` + telemetryDelimiter + `"; docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}' 2>/dev/null || true; echo "` + telemetryDelimiter + `"; sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo "unknown"; echo "` + telemetryDelimiter + `"; [ -f /etc/docker/daemon.json ] && grep -q "registry-mirrors" /etc/docker/daemon.json && echo "yes" || echo "no"; echo "` + telemetryDelimiter + `"; ls -lh /opt/remnawave/backups/*.tar.gz 2>/dev/null | awk '{print $9 "|" $5 "|" $6 " " $7 " " $8}' || true; echo "` + telemetryDelimiter + `"; DB_U="postgres"; DB_N="postgres"; for ef in /opt/remnawave/panel/.env /opt/remnawave/.env /opt/remnawave/root.env; do if [ -f "$ef" ]; then u=$(grep -E '^(POSTGRES_USER|DB_USER)=' "$ef" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'\'' \r'); n=$(grep -E '^(POSTGRES_DB|DB_NAME)=' "$ef" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"'\'' \r'); [ -n "$u" ] && DB_U="$u"; [ -n "$n" ] && DB_N="$n"; break; fi; done; docker exec -u postgres remnawave-db psql -U "$DB_U" -d "$DB_N" -t -A -c "SELECT COALESCE((SELECT count(*) FROM node_plugin np JOIN nodes n ON n.active_plugin_uuid = np.uuid WHERE (np.plugin_config->'torrentBlocker'->>'enabled')::boolean = true), 0) || '|' || (SELECT count(*) FROM nodes);" 2>/dev/null || echo "0|0"; echo "` + telemetryDelimiter + `"; echo ""; echo "` + telemetryDelimiter + `"; ` + warpStatusProbeCmd + `; echo "` + telemetryDelimiter + `"; ([ -f /opt/remnawave/panel/docker-compose.yml ] && grep -q "shm_size: 512mb" /opt/remnawave/panel/docker-compose.yml && grep -q "valkey.sock" /opt/remnawave/panel/docker-compose.yml && echo "yes") || ([ -f /opt/remnawave/docker-compose.yml ] && grep -q "shm_size: 512mb" /opt/remnawave/docker-compose.yml && grep -q "valkey.sock" /opt/remnawave/docker-compose.yml && echo "yes") || echo "no"; echo "` + telemetryDelimiter + `"; awk '/^cpu /{t=$2+$3+$4+$5+$6+$7+$8+$9+$10; if(t>0) printf "%.1f", ($9*100)/t}' /proc/stat 2>/dev/null || echo "0.0"`
 	}
 
 	out, err := session.Output(cmd)
@@ -1119,12 +1122,11 @@ if [ -f /opt/remnawave/subscription/.env ]; then
   cd /opt/remnawave/subscription && docker compose up -d 2>/dev/null || true
 fi
 
-# Auto-heal node if present
+# Auto-heal node if present (do NOT re-open port 2222 if Anti-Probing firewall is active)
 if [ -d /opt/remnawave/node ]; then
-  command -v ufw >/dev/null 2>&1 && ufw allow 2222/tcp && ufw allow 443/tcp && ufw allow 80/tcp || true
-  iptables -I INPUT -p tcp --dport 2222 -j ACCEPT 2>/dev/null || true
-  iptables -I INPUT -p tcp --dport 443 -j ACCEPT 2>/dev/null || true
-  iptables -I INPUT -p tcp --dport 80 -j ACCEPT 2>/dev/null || true
+  if ! iptables -L REMNA_INPUT -n >/dev/null 2>&1 && ! iptables -L REMNA_DOCKER -n >/dev/null 2>&1; then
+    command -v ufw >/dev/null 2>&1 && ufw allow 443/tcp && ufw allow 80/tcp || true
+  fi
   cd /opt/remnawave/node && docker compose up -d 2>/dev/null || true
 fi
 
@@ -1133,6 +1135,9 @@ cd /opt/remnawave/nginx 2>/dev/null && docker compose restart || true
 cd /opt/remnawave/caddy 2>/dev/null && docker compose restart || true
 cd /opt/remnawave/decoy 2>/dev/null && docker compose restart || true
 cd /opt/remnawave/selfsteal 2>/dev/null && docker compose restart || true
+if [ -f /opt/remnawave-relay/docker-compose.yml ]; then
+  cd /opt/remnawave-relay && docker compose restart || true
+fi
 if [ -f /opt/remnawave/docker-compose.yml ]; then
   cd /opt/remnawave && docker compose restart || true
 fi
@@ -2741,6 +2746,13 @@ if [ -d /opt/remnawave/nginx ] && [ -f /opt/remnawave/nginx/docker-compose.yml ]
   UPDATED_COUNT=$((UPDATED_COUNT + 1))
 fi
 
+# Cascade L4 Relay
+if [ -d /opt/remnawave-relay ] && [ -f /opt/remnawave-relay/docker-compose.yml ]; then
+  echo ">>> Загрузка обновленных образов каскадного моста (remnawave-relay)..."
+  cd /opt/remnawave-relay && docker compose pull && docker compose up -d --force-recreate --remove-orphans
+  UPDATED_COUNT=$((UPDATED_COUNT + 1))
+fi
+
 docker image prune -f >/dev/null 2>&1 || true
 
 if [ $UPDATED_COUNT -eq 0 ]; then
@@ -2922,8 +2934,14 @@ systemctl stop nginx 2>/dev/null || true
 systemctl disable nginx 2>/dev/null || true
 
 echo "==> Очистка каталогов и сокетов..."
-rm -rf /opt/remnawave /var/www/decoy /var/www/html /dev/shm/nginx.sock 2>/dev/null || true
-rm -f /etc/nginx/sites-enabled/decoy /etc/nginx/sites-available/decoy 2>/dev/null || true
+rm -rf /opt/remnawave /opt/remnawave-relay /var/www/decoy /var/www/html /dev/shm/nginx.sock 2>/dev/null || true
+rm -f /etc/nginx/sites-enabled/decoy /etc/nginx/sites-available/decoy /etc/nginx/sites-enabled/decoy.conf /etc/nginx/sites-available/decoy.conf 2>/dev/null || true
+
+echo "==> Очистка WARP (если устанавливался)..."
+systemctl stop wg-quick@warp warp-native-killswitch.service 2>/dev/null || true
+systemctl disable wg-quick@warp warp-native-killswitch.service 2>/dev/null || true
+rm -rf /opt/warp-native /etc/wireguard/warp.conf /etc/cron.d/warp-native /etc/systemd/system/warp-native-killswitch.service 2>/dev/null || true
+systemctl daemon-reload 2>/dev/null || true
 
 PURGE_DATA="%t"
 if [ "$PURGE_DATA" = "true" ]; then
@@ -2934,13 +2952,28 @@ if [ "$PURGE_DATA" = "true" ]; then
   docker network rm remnawave-network 2>/dev/null || true
 fi
 
-echo "==> Сброс правил фаерволов UFW и nftables..."
+echo "==> Сброс правил фаерволов UFW, iptables и nftables..."
 if command -v ufw >/dev/null 2>&1; then
   ufw delete allow 8444/tcp 2>/dev/null || true
   ufw delete allow 2222/tcp 2>/dev/null || true
 fi
 
+if command -v iptables >/dev/null 2>&1; then
+  iptables -D INPUT -j REMNA_INPUT 2>/dev/null || true
+  iptables -F REMNA_INPUT 2>/dev/null || true
+  iptables -X REMNA_INPUT 2>/dev/null || true
+  iptables -D DOCKER-USER -j REMNA_DOCKER 2>/dev/null || true
+  iptables -F REMNA_DOCKER 2>/dev/null || true
+  iptables -X REMNA_DOCKER 2>/dev/null || true
+fi
+if command -v ip6tables >/dev/null 2>&1; then
+  ip6tables -D INPUT -j REMNA_INPUT6 2>/dev/null || true
+  ip6tables -F REMNA_INPUT6 2>/dev/null || true
+  ip6tables -X REMNA_INPUT6 2>/dev/null || true
+fi
+
 if command -v nft >/dev/null 2>&1; then
+  nft delete table inet warp_native 2>/dev/null || true
   nft delete table inet remna_mask 2>/dev/null || true
   nft delete table inet remna_antiabuse 2>/dev/null || true
 fi

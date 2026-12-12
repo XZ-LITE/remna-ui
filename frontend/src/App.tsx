@@ -138,6 +138,8 @@ import * as types from "../bindings/remna-ui/internal/types/models";
 import { ServerCard } from "./components/servers/ServerCard";
 import { PasswordInput } from "./components/ui/PasswordInput";
 import { ReleaseNotesView } from "./components/ui/ReleaseNotesView";
+import { CascadeRelayConfigCard } from "./components/wizard/CascadeRelayConfigCard";
+import { EditRelayTargetModal } from "./components/modals/EditRelayTargetModal";
 import { Events } from "@wailsio/runtime";
 
 const {
@@ -181,6 +183,9 @@ const {
   ApplyAntiProbingFirewall,
   AuditNodeSecurity,
   DeploySelfStealDecoy,
+  TestRelayHop,
+  CreateRelayHostInPanel,
+  SetupSplitBridgeInPanel,
   AutoFixSubscriptionToken,
   UninstallStack,
   CheckAppUpdate,
@@ -521,6 +526,38 @@ export function App() {
 
   const [components, setComponents] = useState<string[]>(["panel", "node", "proxy", "subscription"]);
 
+  // Cascade Relay & Split-Bridge State
+  const [cascadeMode, setCascadeMode] = useState<"haproxy" | "realm" | "xray-bridge">("haproxy");
+  const [bridgePort, setBridgePort] = useState<number>(9999);
+  const [bridgeSplitRU, setBridgeSplitRU] = useState<boolean>(true);
+  const [relayExitSource, setRelayExitSource] = useState<"panel" | "manual">("panel");
+  const [relaySelectedMasterId, setRelaySelectedMasterId] = useState<string>("");
+  const [relayPanelUrl, setRelayPanelUrl] = useState<string>(() => localStorage.getItem("rw_panel_url") || "");
+  const [relayPanelToken, setRelayPanelToken] = useState<string>("");
+  const [relayLabel, setRelayLabel] = useState<string>("");
+  const [relayListenPort, setRelayListenPort] = useState<number>(443);
+  const [relayPublicAddress, setRelayPublicAddress] = useState<string>("");
+  const [relayTargetHost, setRelayTargetHost] = useState<string>("");
+  const [relayTargetPort, setRelayTargetPort] = useState<number>(443);
+  const [relayTargetLabel, setRelayTargetLabel] = useState<string>("");
+  const [relaySNI, setRelaySNI] = useState<string>("");
+  const [relayProxyProtocol, setRelayProxyProtocol] = useState<boolean>(false);
+  const [relayAutoCreateHost, setRelayAutoCreateHost] = useState<boolean>(true);
+  const [relayHostRemark, setRelayHostRemark] = useState<string>("");
+  const [relayTargetProfileUUID, setRelayTargetProfileUUID] = useState<string>("");
+  const [relayTargetInboundUUID, setRelayTargetInboundUUID] = useState<string>("");
+  const [editRelayModal, setEditRelayModal] = useState<types.SavedServer | null>(null);
+  const pendingRelayHostRef = useRef<{
+    panelUrl: string;
+    panelToken: string;
+    profileUUID: string;
+    inboundUUID: string;
+    relayAddress: string;
+    remark: string;
+    sni: string;
+    listenPort: number;
+  } | null>(null);
+
   const [panelDomain, setPanelDomain] = useState<string>("");
 
   const [subDomain, setSubDomain] = useState<string>("");
@@ -741,7 +778,30 @@ export function App() {
       return true;
     }
     if (currentStep === 2) {
-      if (preset === "node-only") {
+      if (preset === "cascade-relay") {
+        if (!relayTargetHost.trim()) {
+          addToast("error", "Укажите IP или домен зарубежной ноды (Exit), куда мост будет пересылать трафик.");
+          return false;
+        }
+        if (cascadeMode === "xray-bridge") {
+          if (!relayPanelUrl.trim() || !relayPanelToken.trim() || !relayTargetProfileUUID) {
+            addToast("error", "Для Xray Split-Bridge укажите URL/токен панели, нажмите «Загрузить» и выберите профиль зарубежной ноды.");
+            return false;
+          }
+          if (!bridgePort || bridgePort < 1 || bridgePort > 65535) {
+            addToast("error", "Порт внутреннего Bridge Inbound должен быть в диапазоне 1..65535.");
+            return false;
+          }
+        } else if (!relayTargetPort || relayTargetPort < 1 || relayTargetPort > 65535) {
+          addToast("error", "Порт зарубежной ноды должен быть в диапазоне 1..65535.");
+          return false;
+        }
+        if (!relayListenPort || relayListenPort < 1 || relayListenPort > 65535) {
+          addToast("error", "Входной порт на RU-мосте должен быть в диапазоне 1..65535.");
+          return false;
+        }
+        return true;
+      } else if (preset === "node-only") {
         if (!nodeName.trim()) {
           addToast("error", "Укажите имя ноды.");
           return false;
@@ -924,7 +984,9 @@ export function App() {
       const hasMaster = Boolean(st?.containers?.some((c) => c.name === "remnawave"));
       const hasNode = st?.containers?.some((c) => c.name === "remnanode" && c.running);
       const isNode = Boolean(hasNode || st?.node_present);
-      return s.role === "master"
+      return s.role === "relay"
+        ? false
+        : s.role === "master"
         ? true
         : s.role === "node"
         ? false
@@ -971,7 +1033,7 @@ export function App() {
   }
 
   // App Update & System Info (About Tab)
-  const [appVersion, setAppVersion] = useState<string>("1.1.2");
+  const [appVersion, setAppVersion] = useState<string>("1.1.3");
   const [platformLabel, setPlatformLabel] = useState<string>("Windows x64");
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
@@ -1431,17 +1493,41 @@ export function App() {
               const serverToSave = new types.SavedServer({
                 ...pending,
                 id: existing?.id || pending.id,
-                parent_master_id: existing?.parent_master_id || pending.parent_master_id || "",
-                location_code: existing?.location_code || pending.location_code || "",
+                parent_master_id: pending.parent_master_id || existing?.parent_master_id || "",
+                location_code: pending.location_code || existing?.location_code || "",
                 decoy_domain: pending.decoy_domain || existing?.decoy_domain || "",
-                is_external_master: existing?.is_external_master ?? pending.is_external_master ?? false,
+                is_external_master: pending.is_external_master ?? existing?.is_external_master ?? false,
                 web_url: data.panel_url || pending.web_url || existing?.web_url || "",
                 sub_url: data.sub_url || pending.sub_url || existing?.sub_url || "",
+                admin_user: data.admin_user || pending.admin_user || existing?.admin_user || "",
                 admin_password: data.admin_pass || pending.admin_password || existing?.admin_password || "",
                 last_seen: new Date().toLocaleDateString() + " " + new Date().toLocaleTimeString(),
               });
               await SaveServer(serverToSave);
               setPendingParentMasterId("");
+              const pendingRelayHost = pendingRelayHostRef.current;
+              pendingRelayHostRef.current = null;
+              if (pendingRelayHost) {
+                try {
+                  const hostRes = await CreateRelayHostInPanel(
+                    pendingRelayHost.panelUrl,
+                    pendingRelayHost.panelToken,
+                    pendingRelayHost.profileUUID,
+                    pendingRelayHost.inboundUUID,
+                    pendingRelayHost.relayAddress,
+                    pendingRelayHost.remark,
+                    pendingRelayHost.sni,
+                    pendingRelayHost.listenPort
+                  );
+                  if (hostRes.success) {
+                    addToast("success", hostRes.output || "Host для RU-моста добавлен в панель");
+                  } else {
+                    addToast("error", hostRes.error || "Мост установлен, но Host в панели не создан");
+                  }
+                } catch (hostErr: any) {
+                  addToast("error", `Мост установлен, но ошибка создания Host: ${hostErr}`);
+                }
+              }
               await loadServers(false);
             } catch (saveErr) {
               console.error("Failed to save deployed server:", saveErr);
@@ -1451,6 +1537,7 @@ export function App() {
         addToast("success", "Развертывание стека успешно завершено!");
       } else {
         pendingDeployServerRef.current = null;
+        pendingRelayHostRef.current = null;
         setPendingParentMasterId("");
         setIsTerminalExpanded(true);
         addToast("error", "Сбой установки. Проверьте журнал ошибок в терминале.");
@@ -1486,6 +1573,10 @@ export function App() {
     } else if (id === "node-only") {
       setComponents(["node"]);
       setPortMode("classic");
+    } else if (id === "cascade-relay") {
+      setComponents(["relay"]);
+      setPortMode("classic");
+      setPendingParentMasterId("");
     }
     if (!isDeploying) {
       setDeployFinished(false);
@@ -1981,7 +2072,34 @@ export function App() {
     const cleanSubDomain = subDomain.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
     const useSubDomain = Boolean(cleanSubDomain);
 
-    if (preset === "node-only") {
+    if (preset === "cascade-relay") {
+      if (cascadeMode === "xray-bridge" && deployMode === "generate") {
+        addToast("error", "Режим Xray Split-Bridge требует удаленного развертывания по SSH (создает Bridge Inbound, Squad и Service User в живой панели). Для локальной генерации выберите HAProxy или Realm.");
+        return;
+      }
+      if (!relayTargetHost.trim()) {
+        addToast("error", "Укажите IP или домен зарубежной ноды (Exit), куда мост будет пересылать трафик.");
+        return;
+      }
+      if (cascadeMode === "xray-bridge") {
+        if (!relayPanelUrl.trim() || !relayPanelToken.trim() || !relayTargetProfileUUID) {
+          addToast("error", "Для Xray Split-Bridge загрузите и выберите профиль зарубежной ноды из панели Remnawave.");
+          return;
+        }
+        if (!bridgePort || bridgePort < 1 || bridgePort > 65535) {
+          addToast("error", "Порт внутреннего Bridge Inbound должен быть в диапазоне 1..65535.");
+          return;
+        }
+      }
+      if (!relayListenPort || relayListenPort < 1 || relayListenPort > 65535) {
+        addToast("error", "Входной порт на RU-мосте должен быть в диапазоне 1..65535.");
+        return;
+      }
+      if (cascadeMode !== "xray-bridge" && (!relayTargetPort || relayTargetPort < 1 || relayTargetPort > 65535)) {
+        addToast("error", "Порт зарубежной ноды должен быть в диапазоне 1..65535.");
+        return;
+      }
+    } else if (preset === "node-only") {
       if (deployDecoy && !cleanDecoyDomain) {
         addToast("error", "Укажите домен маскировочного сайта для SelfSteal Decoy или отключите опцию для режима Classic Reality.");
         return;
@@ -2023,12 +2141,12 @@ export function App() {
       }
     }
 
-    if (useCloudflareDns && !cloudflareToken.trim()) {
+    if ((preset === "all-in-one" || preset === "panel-only") && useCloudflareDns && !cloudflareToken.trim()) {
       addToast("error", "Включен выпуск SSL через Cloudflare DNS, но не указан Cloudflare API токен.");
       return;
     }
 
-    if (useGate) {
+    if ((preset === "all-in-one" || preset === "panel-only") && useGate) {
       const cleanGate = secretGate.trim().replace(/^\/+/, "");
       if (!cleanGate) {
         addToast("error", "Укажите путь секретного гейта (например: admin_gate).");
@@ -2142,17 +2260,64 @@ export function App() {
     }
 
     let calculatedPanelIp = customPanelIp.trim();
-    if (!calculatedPanelIp && nodePanelUrl.trim()) {
+    const panelUrlSource = preset === "cascade-relay" ? relayPanelUrl.trim() : nodePanelUrl.trim();
+    if (!calculatedPanelIp && panelUrlSource) {
       try {
-        const u = new URL(nodePanelUrl.trim().startsWith("http") ? nodePanelUrl.trim() : `https://${nodePanelUrl.trim()}`);
+        const u = new URL(panelUrlSource.startsWith("http") ? panelUrlSource : `https://${panelUrlSource}`);
         calculatedPanelIp = u.hostname;
       } catch {
-        calculatedPanelIp = nodePanelUrl.trim().replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
+        calculatedPanelIp = panelUrlSource.replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
+      }
+    }
+
+    let effectiveComponents = components;
+    if (preset === "cascade-relay" && cascadeMode === "xray-bridge") {
+      setLogs([{ status: "step", message: "Настройка Xray Split-Bridge в панели Remnawave (Bridge Inbound, Squad, Service User, RU-профиль)..." }]);
+      setIsDeploying(true);
+      setDeployFinished(false);
+      try {
+        const bridgeRes = await SetupSplitBridgeInPanel(
+          relayPanelUrl.trim(),
+          relayPanelToken.trim(),
+          new types.SetupSplitBridgeRequest({
+            exit_node_address: relayTargetHost.trim(),
+            exit_profile_uuid: relayTargetProfileUUID,
+            bridge_port: bridgePort || 9999,
+            ru_name: relayLabel.trim() || `RU Split -> ${relayTargetLabel || relayTargetHost.trim()}`,
+            ru_address: sshHost.trim(),
+            ru_node_port: nodePort || 2222,
+            ru_listen_port: relayListenPort || 443,
+            ru_sni: relaySNI.trim() || "www.microsoft.com",
+            split_ru: bridgeSplitRU,
+            public_squad_uuid: "default",
+            create_host: relayAutoCreateHost,
+            host_address: relayPublicAddress.trim() || sshHost.trim(),
+            host_remark: relayHostRemark.trim() || relayLabel.trim() || `RU Split -> ${relayTargetLabel || relayTargetHost.trim()}`,
+          })
+        );
+        if (!bridgeRes.success || !bridgeRes.secret_key) {
+          setIsDeploying(false);
+          setLogs((prev) => [...prev, { status: "error", message: bridgeRes.error || "Не удалось настроить Split-Bridge в панели" }]);
+          addToast("error", bridgeRes.error || "Ошибка настройки Split-Bridge в панели");
+          return;
+        }
+        finalSecret = bridgeRes.secret_key;
+        effectiveComponents = ["node"];
+        setLogs((prev) => [
+          ...prev,
+          { status: "success", message: bridgeRes.message || "Split-Bridge успешно настроен в панели Remnawave!" },
+          { status: "info", message: `Сервисный пользователь: ${bridgeRes.service_username} · Bridge Inbound: ${bridgeRes.bridge_inbound_tag}` },
+        ]);
+      } catch (err: any) {
+        setIsDeploying(false);
+        setLogs((prev) => [...prev, { status: "error", message: `Ошибка API Split-Bridge: ${err}` }]);
+        addToast("error", `Ошибка API Split-Bridge: ${err}`);
+        return;
       }
     }
 
     const plan = new types.DeploymentPlan({
-      components: components,
+      components: effectiveComponents,
       domain: cleanDomain,
       panel_domain: cleanDomain,
       subscription_domain: cleanSubDomain,
@@ -2173,10 +2338,10 @@ export function App() {
       use_cloudflare_dns: useCloudflareDns,
       cloudflare_api_token: cloudflareToken.trim(),
       panel_ip: calculatedPanelIp,
-      hide_node_port: hideNodePort,
-      stealth_drop: stealthDrop,
-      deploy_decoy: deployDecoy,
-      decoy_domain: deployDecoy ? cleanDecoyDomain : "",
+      hide_node_port: preset === "node-only" ? hideNodePort : false,
+      stealth_drop: preset === "node-only" ? stealthDrop : false,
+      deploy_decoy: preset === "node-only" ? deployDecoy : false,
+      decoy_domain: preset === "node-only" && deployDecoy ? cleanDecoyDomain : "",
       port_mode: portMode,
       decoy_template: decoyTemplate,
       decoy_clone_url: decoyCloneUrl.trim(),
@@ -2188,6 +2353,12 @@ export function App() {
       admin_creation_mode: adminCreationMode,
       admin_username: adminCreationMode === "custom" ? adminUsername.trim() : "admin",
       admin_password: adminCreationMode === "custom" ? adminPassword.trim() : "",
+      cascade_mode: preset === "cascade-relay" ? cascadeMode : "",
+      relay_listen_port: preset === "cascade-relay" ? relayListenPort : 0,
+      relay_target_host: preset === "cascade-relay" ? relayTargetHost.trim() : "",
+      relay_target_port: preset === "cascade-relay" ? relayTargetPort : 0,
+      relay_sni: preset === "cascade-relay" && cascadeMode === "haproxy" ? relaySNI.trim() : "",
+      relay_proxy_protocol: preset === "cascade-relay" && cascadeMode === "haproxy" ? relayProxyProtocol : false,
     });
 
 
@@ -2227,28 +2398,75 @@ export function App() {
         setIsDeploying(false);
       }
     } else {
-      if (preset !== "node-only" || nodeLinkMode !== "auto") {
+      if ((preset !== "node-only" || nodeLinkMode !== "auto") && !(preset === "cascade-relay" && cascadeMode === "xray-bridge")) {
         setLogs([]);
       }
       setIsDeploying(true);
       setDeployFinished(false);
+      pendingRelayHostRef.current =
+        preset === "cascade-relay" &&
+        cascadeMode !== "xray-bridge" &&
+        relayExitSource === "panel" &&
+        relayAutoCreateHost &&
+        relayPanelUrl.trim() &&
+        relayPanelToken.trim() &&
+        relayTargetProfileUUID &&
+        relayTargetInboundUUID
+          ? {
+              panelUrl: relayPanelUrl.trim(),
+              panelToken: relayPanelToken.trim(),
+              profileUUID: relayTargetProfileUUID,
+              inboundUUID: relayTargetInboundUUID,
+              relayAddress: relayPublicAddress.trim() || sshHost.trim(),
+              remark: relayHostRemark.trim() || relayLabel.trim() || `RU -> ${relayTargetLabel || relayTargetHost.trim()}`,
+              sni: cascadeMode === "haproxy" ? relaySNI.trim() : "",
+              listenPort: relayListenPort || 443,
+            }
+          : null;
+
       pendingDeployServerRef.current = new types.SavedServer({
         id: `srv-${Date.now()}`,
-        label: preset === "node-only" ? (nodeName.trim() || sshHost.trim()) : (cleanDomain || sshHost.trim()),
+        label:
+          preset === "cascade-relay"
+            ? relayLabel.trim() || `${cascadeMode === "xray-bridge" ? "RU Split" : "RU Мост"} -> ${relayTargetLabel || relayTargetHost.trim()}`
+            : preset === "node-only"
+            ? nodeName.trim() || sshHost.trim()
+            : cleanDomain || sshHost.trim(),
         host: sshHost.trim(),
         port: sshPort,
         username: sshUser.trim() || "root",
         password: sshPass,
         ssh_key: sshKey.trim(),
-        web_url: preset === "node-only" ? "" : webUrl,
-        role: preset === "node-only" ? "node" : "master",
-        parent_master_id: preset === "node-only" ? pendingParentMasterId : "",
-        location_code: preset === "node-only" ? nodeCountry : "",
+        web_url: preset === "node-only" || preset === "cascade-relay" ? "" : webUrl,
+        role:
+          preset === "cascade-relay"
+            ? cascadeMode === "xray-bridge"
+              ? "node"
+              : "relay"
+            : preset === "node-only"
+            ? "node"
+            : "master",
+        parent_master_id:
+          preset === "cascade-relay"
+            ? relayExitSource === "panel" || cascadeMode === "xray-bridge"
+              ? relaySelectedMasterId
+              : ""
+            : preset === "node-only"
+            ? pendingParentMasterId
+            : "",
+        location_code: preset === "cascade-relay" ? "RU" : preset === "node-only" ? nodeCountry : "",
         decoy_domain: deployDecoy ? cleanDecoyDomain : "",
-        port_mode: preset === "node-only" ? "classic" : portMode,
+        port_mode: preset === "node-only" || preset === "cascade-relay" ? "classic" : portMode,
         xray_core_type: xrayCoreType,
         api_token: nodeApiToken.trim(),
         node_secret: finalSecret,
+        cascade_mode: preset === "cascade-relay" ? cascadeMode : "",
+        relay_listen_port: preset === "cascade-relay" ? relayListenPort : 0,
+        relay_target_host: preset === "cascade-relay" ? relayTargetHost.trim() : "",
+        relay_target_port: preset === "cascade-relay" ? (cascadeMode === "xray-bridge" ? (bridgePort || 9999) : relayTargetPort) : 0,
+        relay_target_label: preset === "cascade-relay" ? relayTargetLabel.trim() : "",
+        relay_sni: preset === "cascade-relay" && (cascadeMode === "haproxy" || cascadeMode === "xray-bridge") ? relaySNI.trim() : "",
+        relay_proxy_proto: preset === "cascade-relay" && cascadeMode === "haproxy" ? relayProxyProtocol : false,
         last_seen: new Date().toLocaleDateString() + " " + new Date().toLocaleTimeString(),
       });
 
@@ -3364,6 +3582,7 @@ export function App() {
     }
 
     const updated = new types.SavedServer({
+      ...server,
       id: server.id,
       label: name || host.trim(),
       host: host.trim(),
@@ -3371,13 +3590,14 @@ export function App() {
       username: user || "root",
       password: authMethod === "password" ? password : "",
       ssh_key: authMethod === "key" ? privateKey : "",
-      web_url: calculatedWebUrl,
-      role: editServerModal.role || (calculatedWebUrl ? "master" : "node"),
-      parent_master_id: editServerModal.role === "node" ? (editServerModal.parentMasterId || "") : "",
-      location_code: editServerModal.role === "node" ? (editServerModal.locationCode || "") : "",
-      decoy_domain: editServerModal.role === "node" ? (editServerModal.decoyDomain || "") : "",
-      is_external_master: editServerModal.role === "master" ? Boolean(editServerModal.isExternalMaster) : false,
+      web_url: server.role === "relay" ? "" : calculatedWebUrl,
+      role: server.role === "relay" ? "relay" : (editServerModal.role || (calculatedWebUrl ? "master" : "node")),
+      parent_master_id: server.role === "relay" ? ((server as any).parent_master_id || "") : editServerModal.role === "node" ? (editServerModal.parentMasterId || "") : "",
+      location_code: server.role === "relay" ? ((server as any).location_code || "RU") : editServerModal.role === "node" ? (editServerModal.locationCode || "") : "",
+      decoy_domain: server.role === "relay" ? "" : editServerModal.role === "node" ? (editServerModal.decoyDomain || "") : "",
+      is_external_master: server.role === "relay" ? false : editServerModal.role === "master" ? Boolean(editServerModal.isExternalMaster) : false,
       last_seen: server.last_seen || "Только что добавлен",
+      admin_user: server.admin_user || "",
       admin_password: server.admin_password || "",
       sub_url: server.sub_url || "",
       port_mode: server.port_mode || "",
@@ -3505,6 +3725,33 @@ export function App() {
 
   };
 
+  const handleTestRelayHop = async (srv: types.SavedServer) => {
+    const key = `relay-hop-${srv.id}`;
+    const tHost = (srv as any).relay_target_host || "";
+    const tPort = (srv as any).relay_target_port || 443;
+    if (!tHost) {
+      addToast("error", "У этого моста не указан адрес Exit-ноды");
+      return;
+    }
+    setActionLoading((prev) => ({ ...prev, [key]: true }));
+    try {
+      const res = await TestRelayHop(srv, tHost, tPort);
+      if (res.success) {
+        addToast("success", res.message || `Exit ${tHost}:${tPort} доступен (${res.latency_ms} мс)`);
+      } else {
+        addToast("error", res.error || `Нет доступа до ${tHost}:${tPort}`);
+      }
+    } catch (err: any) {
+      addToast("error", `Ошибка проверки Exit: ${err}`);
+    } finally {
+      setActionLoading((prev) => ({ ...prev, [key]: false }));
+    }
+  };
+
+  const handleOpenEditRelay = (srv: types.SavedServer) => {
+    setEditRelayModal(srv);
+  };
+
   // Referentially stable handler bundle so React.memo on ServerCard prevents full-list re-renders
   const serverCardActionsRef = useRef<any>(null);
   serverCardActionsRef.current = {
@@ -3537,6 +3784,8 @@ export function App() {
     handleInstallWARP,
     handleResetSuperadmin,
     handleToggleAntiAbuse,
+    handleTestRelayHop,
+    handleOpenEditRelay,
   };
 
   const stableServerCardActions = useMemo(
@@ -3570,6 +3819,8 @@ export function App() {
       handleInstallWARP: (srv: types.SavedServer) => serverCardActionsRef.current.handleInstallWARP(srv),
       handleResetSuperadmin: (srv: types.SavedServer) => serverCardActionsRef.current.handleResetSuperadmin(srv),
       handleToggleAntiAbuse: (srv: types.SavedServer, current: boolean) => serverCardActionsRef.current.handleToggleAntiAbuse(srv, current),
+      handleTestRelayHop: (srv: types.SavedServer) => serverCardActionsRef.current.handleTestRelayHop(srv),
+      handleOpenEditRelay: (srv: types.SavedServer) => serverCardActionsRef.current.handleOpenEditRelay(srv),
     }),
     []
   );
@@ -3901,7 +4152,7 @@ export function App() {
                     onClick={() => changeStep(2)}
                   >
                     <span className="step-number">{step > 2 ? <Check size={12} /> : "2"}</span>
-                    <span>{preset === "node-only" ? "Параметры ноды" : "Домен и защита"}</span>
+                    <span>{preset === "cascade-relay" ? "Настройка каскада" : preset === "node-only" ? "Параметры ноды" : "Домен и защита"}</span>
                   </div>
 
                   <div
@@ -4073,6 +4324,31 @@ export function App() {
 
                         </div>
 
+                        {/* Preset 4: Cascade L4 Relay */}
+
+                        <div
+                          className={`preset-tile ${preset === "cascade-relay" ? "selected" : ""}`}
+                          onClick={() => handleSelectPreset("cascade-relay")}
+                        >
+                          <div className="preset-tile-header">
+                            <div className="preset-tile-icon">
+                              <Workflow size={18} />
+                            </div>
+                            <div className="preset-radio-indicator">
+                              {preset === "cascade-relay" && <div className="preset-radio-dot" />}
+                            </div>
+                          </div>
+                          <div className="preset-tile-title">Каскадный мост (RU Relay)</div>
+                          <div className="preset-tile-desc">
+                            Прозрачный входной сервер (RU -&gt; Зарубежье) на HAProxy или Realm. Работает с любыми зарубежными нодами, включая развернутые вручную.
+                          </div>
+                          <div className="preset-badges">
+                            <span className="preset-badge">HAProxy TCP/SNI</span>
+                            <span className="preset-badge">Realm TCP+UDP</span>
+                            <span className="preset-badge">Xray Split-Bridge</span>
+                          </div>
+                        </div>
+
                       </div>
 
                     </div>
@@ -4086,6 +4362,30 @@ export function App() {
                       <div className="settings-group-title">Параметры выбранной роли</div>
 
                       <div className="settings-card-group">
+
+                        {preset === "cascade-relay" && (
+                          <SettingsCard
+                            icon={<Workflow size={18} />}
+                            title="Способ развертывания каскада"
+                            description="Выберите режим работы RU-моста. Подробная настройка зарубежной Exit-ноды и панели будет на следующем шаге."
+                            action={
+                              <WinSelect
+                                value={cascadeMode}
+                                onChange={(val) => {
+                                  const next = val === "realm" ? "realm" : val === "xray-bridge" ? "xray-bridge" : "haproxy";
+                                  setCascadeMode(next);
+                                  if (next === "xray-bridge") setRelayExitSource("panel");
+                                }}
+                                options={[
+                                  { value: "haproxy", label: "HAProxy (L4 TCP / SNI — VLESS Reality / XHTTP)" },
+                                  { value: "realm", label: "Realm (L4 TCP + UDP — VLESS + Hysteria2)" },
+                                  { value: "xray-bridge", label: "Xray Split-Bridge (RU-нода: РФ DIRECT, мир -> Exit)" },
+                                ]}
+                                style={{ minWidth: "340px" }}
+                              />
+                            }
+                          />
+                        )}
 
                         {components.includes("panel") && (
                           <SettingsCard
@@ -5033,6 +5333,54 @@ export function App() {
 
                       </div>
 
+                    ) : preset === "cascade-relay" ? (
+                      <CascadeRelayConfigCard
+                        cascadeMode={cascadeMode}
+                        setCascadeMode={setCascadeMode}
+                        exitSource={relayExitSource}
+                        setExitSource={setRelayExitSource}
+                        savedMasters={savedServers.filter((s) => s.role === "master" || (s as any).is_external_master)}
+                        selectedMasterId={relaySelectedMasterId}
+                        setSelectedMasterId={setRelaySelectedMasterId}
+                        panelUrl={relayPanelUrl}
+                        setPanelUrl={setRelayPanelUrl}
+                        panelToken={relayPanelToken}
+                        setPanelToken={setRelayPanelToken}
+                        relayLabel={relayLabel}
+                        setRelayLabel={setRelayLabel}
+                        relayListenPort={relayListenPort}
+                        setRelayListenPort={setRelayListenPort}
+                        relayPublicAddress={relayPublicAddress}
+                        setRelayPublicAddress={setRelayPublicAddress}
+                        relayTargetHost={relayTargetHost}
+                        setRelayTargetHost={setRelayTargetHost}
+                        relayTargetPort={relayTargetPort}
+                        setRelayTargetPort={setRelayTargetPort}
+                        relayTargetLabel={relayTargetLabel}
+                        setRelayTargetLabel={setRelayTargetLabel}
+                        relaySNI={relaySNI}
+                        setRelaySNI={setRelaySNI}
+                        relayProxyProtocol={relayProxyProtocol}
+                        setRelayProxyProtocol={setRelayProxyProtocol}
+                        bridgePort={bridgePort}
+                        setBridgePort={setBridgePort}
+                        bridgeSplitRU={bridgeSplitRU}
+                        setBridgeSplitRU={setBridgeSplitRU}
+                        autoCreateHost={relayAutoCreateHost}
+                        setAutoCreateHost={setRelayAutoCreateHost}
+                        hostRemark={relayHostRemark}
+                        setHostRemark={setRelayHostRemark}
+                        targetProfileUUID={relayTargetProfileUUID}
+                        setTargetProfileUUID={setRelayTargetProfileUUID}
+                        targetInboundUUID={relayTargetInboundUUID}
+                        setTargetInboundUUID={setRelayTargetInboundUUID}
+                        sshHost={sshHost}
+                        sshPort={sshPort}
+                        sshUser={sshUser}
+                        sshPass={sshPass}
+                        sshKey={sshKey}
+                        onNotify={addToast}
+                      />
                     ) : (
 
                       <>
@@ -5055,9 +5403,9 @@ export function App() {
                                     {portMode === "stealth443" && <div className="preset-radio-dot" />}
                                   </div>
                                 </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px", flexWrap: "wrap" }}>
                                   <div className="preset-tile-title" style={{ margin: 0 }}>Режим единого порта 443</div>
-                                  <span className="badge badge-success" style={{ fontSize: "10.5px", padding: "1px 6px" }}>Stealth Fallback</span>
+                                  <span className="badge badge-success">Stealth Fallback</span>
                                 </div>
                                 <div className="preset-tile-desc">
                                   Весь входящий трафик (VPN + Панель + Подписки + Decoy) идет через порт 443. Xray и Nginx общаются через сокет в RAM (/dev/shm). Полная маскировка от активного зондирования ТСПУ.
@@ -5087,10 +5435,10 @@ export function App() {
                                     {portMode === "classic" && <div className="preset-radio-dot" />}
                                   </div>
                                 </div>
-                                <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px", flexWrap: "wrap" }}>
                                   <div className="preset-tile-title" style={{ margin: 0 }}>Классический режим</div>
                                   {preset === "all-in-one" && (
-                                    <span className="badge badge-warning" style={{ fontSize: "10.5px", padding: "1px 6px" }}>Только для раздельных VPS</span>
+                                    <span className="badge badge-warning">Только для раздельных VPS</span>
                                   )}
                                 </div>
                                 <div className="preset-tile-desc">
@@ -8074,7 +8422,7 @@ export function App() {
                     changeStep(step + 1);
                   }}
                 >
-                  <span>Далее: {step === 1 ? (preset === "node-only" ? "Параметры ноды" : "Домен и защита") : "Развертывание"}</span>
+                  <span>Далее: {step === 1 ? (preset === "cascade-relay" ? "Настройка каскада" : preset === "node-only" ? "Параметры ноды" : "Домен и защита") : "Развертывание"}</span>
                   <ChevronRight size={15} />
                 </button>
 
@@ -8430,6 +8778,17 @@ export function App() {
         onSetAutoLockMinutes={handleSetAutoLockMinutesAction}
         onToast={addToast}
         onRefreshStatus={async () => { await checkVaultStatus(); }}
+      />
+
+      {/* Modal: Edit Relay Target */}
+      <EditRelayTargetModal
+        server={editRelayModal}
+        onClose={() => setEditRelayModal(null)}
+        onUpdated={async (updated) => {
+          await SaveServer(updated);
+          await loadServers(false);
+        }}
+        onNotify={addToast}
       />
 
       {/* Modal: Fluent Confirmation */}

@@ -437,6 +437,36 @@ export class DeploymentPlan {
      */
     "admin_password": string;
 
+    /**
+     * "haproxy" or "realm"
+     */
+    "cascade_mode": string;
+
+    /**
+     * incoming port on RU bridge (default 443)
+     */
+    "relay_listen_port": number;
+
+    /**
+     * foreign exit node IP or domain
+     */
+    "relay_target_host": string;
+
+    /**
+     * foreign exit node inbound port (default 443)
+     */
+    "relay_target_port": number;
+
+    /**
+     * optional SNI for HAProxy/Host
+     */
+    "relay_sni": string;
+
+    /**
+     * optional HAProxy send-proxy
+     */
+    "relay_proxy_protocol": boolean;
+
     /** Creates a new DeploymentPlan instance. */
     constructor($$source: Partial<DeploymentPlan> = {}) {
         if (!("components" in $$source)) {
@@ -546,6 +576,24 @@ export class DeploymentPlan {
         }
         if (!("admin_password" in $$source)) {
             this["admin_password"] = "";
+        }
+        if (!("cascade_mode" in $$source)) {
+            this["cascade_mode"] = "";
+        }
+        if (!("relay_listen_port" in $$source)) {
+            this["relay_listen_port"] = 0;
+        }
+        if (!("relay_target_host" in $$source)) {
+            this["relay_target_host"] = "";
+        }
+        if (!("relay_target_port" in $$source)) {
+            this["relay_target_port"] = 0;
+        }
+        if (!("relay_sni" in $$source)) {
+            this["relay_sni"] = "";
+        }
+        if (!("relay_proxy_protocol" in $$source)) {
+            this["relay_proxy_protocol"] = false;
         }
 
         Object.assign(this, $$source);
@@ -781,6 +829,7 @@ export class PanelNodeItem {
     "port": number;
     "country": string;
     "is_connected": boolean;
+    "active_profile_uuid"?: string;
 
     /** Creates a new PanelNodeItem instance. */
     constructor($$source: Partial<PanelNodeItem> = {}) {
@@ -980,6 +1029,44 @@ export class ProbeNodeResult {
     }
 }
 
+export class RelayHopCheckResult {
+    "success": boolean;
+    "target_host": string;
+    "target_port": number;
+    "latency_ms": number;
+    "message": string;
+    "error"?: string;
+
+    /** Creates a new RelayHopCheckResult instance. */
+    constructor($$source: Partial<RelayHopCheckResult> = {}) {
+        if (!("success" in $$source)) {
+            this["success"] = false;
+        }
+        if (!("target_host" in $$source)) {
+            this["target_host"] = "";
+        }
+        if (!("target_port" in $$source)) {
+            this["target_port"] = 0;
+        }
+        if (!("latency_ms" in $$source)) {
+            this["latency_ms"] = 0;
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new RelayHopCheckResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): RelayHopCheckResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new RelayHopCheckResult($$parsedSource as Partial<RelayHopCheckResult>);
+    }
+}
+
 export class RestoreBackupResult {
     "success": boolean;
     "safety_backup_file"?: string;
@@ -1090,6 +1177,41 @@ export class SavedServer {
     "xray_core_type": string;
     "api_token"?: string;
     "node_secret"?: string;
+
+    /**
+     * "haproxy" | "realm" | "xray-bridge"
+     */
+    "cascade_mode"?: string;
+
+    /**
+     * incoming port on relay server
+     */
+    "relay_listen_port"?: number;
+
+    /**
+     * target exit host/IP
+     */
+    "relay_target_host"?: string;
+
+    /**
+     * target exit port
+     */
+    "relay_target_port"?: number;
+
+    /**
+     * friendly label of target node
+     */
+    "relay_target_label"?: string;
+
+    /**
+     * optional SNI filter / Host SNI
+     */
+    "relay_sni"?: string;
+
+    /**
+     * HAProxy send-proxy enabled
+     */
+    "relay_proxy_proto"?: boolean;
 
     /** Creates a new SavedServer instance. */
     constructor($$source: Partial<SavedServer> = {}) {
@@ -1290,6 +1412,125 @@ export class ServerStatusResult {
             $$parsedSource["backups"] = $$createField11_0($$parsedSource["backups"]);
         }
         return new ServerStatusResult($$parsedSource as Partial<ServerStatusResult>);
+    }
+}
+
+export class SetupSplitBridgeRequest {
+    "exit_node_address": string;
+    "exit_profile_uuid": string;
+    "bridge_port": number;
+    "ru_name": string;
+    "ru_address": string;
+    "ru_node_port": number;
+    "ru_listen_port": number;
+    "ru_sni": string;
+    "split_ru": boolean;
+    "public_squad_uuid": string;
+    "create_host": boolean;
+    "host_address": string;
+    "host_remark": string;
+
+    /** Creates a new SetupSplitBridgeRequest instance. */
+    constructor($$source: Partial<SetupSplitBridgeRequest> = {}) {
+        if (!("exit_node_address" in $$source)) {
+            this["exit_node_address"] = "";
+        }
+        if (!("exit_profile_uuid" in $$source)) {
+            this["exit_profile_uuid"] = "";
+        }
+        if (!("bridge_port" in $$source)) {
+            this["bridge_port"] = 0;
+        }
+        if (!("ru_name" in $$source)) {
+            this["ru_name"] = "";
+        }
+        if (!("ru_address" in $$source)) {
+            this["ru_address"] = "";
+        }
+        if (!("ru_node_port" in $$source)) {
+            this["ru_node_port"] = 0;
+        }
+        if (!("ru_listen_port" in $$source)) {
+            this["ru_listen_port"] = 0;
+        }
+        if (!("ru_sni" in $$source)) {
+            this["ru_sni"] = "";
+        }
+        if (!("split_ru" in $$source)) {
+            this["split_ru"] = false;
+        }
+        if (!("public_squad_uuid" in $$source)) {
+            this["public_squad_uuid"] = "";
+        }
+        if (!("create_host" in $$source)) {
+            this["create_host"] = false;
+        }
+        if (!("host_address" in $$source)) {
+            this["host_address"] = "";
+        }
+        if (!("host_remark" in $$source)) {
+            this["host_remark"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SetupSplitBridgeRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SetupSplitBridgeRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SetupSplitBridgeRequest($$parsedSource as Partial<SetupSplitBridgeRequest>);
+    }
+}
+
+export class SetupSplitBridgeResponse {
+    "success": boolean;
+    "node_uuid": string;
+    "secret_key": string;
+    "ru_profile_uuid": string;
+    "bridge_inbound_tag": string;
+    "service_username": string;
+    "host_created": boolean;
+    "message": string;
+    "error"?: string;
+
+    /** Creates a new SetupSplitBridgeResponse instance. */
+    constructor($$source: Partial<SetupSplitBridgeResponse> = {}) {
+        if (!("success" in $$source)) {
+            this["success"] = false;
+        }
+        if (!("node_uuid" in $$source)) {
+            this["node_uuid"] = "";
+        }
+        if (!("secret_key" in $$source)) {
+            this["secret_key"] = "";
+        }
+        if (!("ru_profile_uuid" in $$source)) {
+            this["ru_profile_uuid"] = "";
+        }
+        if (!("bridge_inbound_tag" in $$source)) {
+            this["bridge_inbound_tag"] = "";
+        }
+        if (!("service_username" in $$source)) {
+            this["service_username"] = "";
+        }
+        if (!("host_created" in $$source)) {
+            this["host_created"] = false;
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SetupSplitBridgeResponse instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SetupSplitBridgeResponse {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SetupSplitBridgeResponse($$parsedSource as Partial<SetupSplitBridgeResponse>);
     }
 }
 

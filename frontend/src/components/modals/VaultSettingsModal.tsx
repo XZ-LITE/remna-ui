@@ -31,7 +31,7 @@ export const VaultSettingsModal: React.FC<VaultSettingsModalProps> = ({
   const [currentPassword, setCurrentPassword] = useState<string>("");
   const [newPassword, setNewPassword] = useState<string>("");
   const [confirmPassword, setConfirmPassword] = useState<string>("");
-  const [autoLockVal, setAutoLockVal] = useState<number>(vaultStatus?.auto_lock_minutes || 15);
+  const [autoLockVal, setAutoLockVal] = useState<number>(vaultStatus?.auto_lock_minutes ?? 15);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
 
@@ -41,14 +41,14 @@ export const VaultSettingsModal: React.FC<VaultSettingsModalProps> = ({
       setNewPassword("");
       setConfirmPassword("");
       setError("");
-      setAutoLockVal(vaultStatus?.auto_lock_minutes || 15);
+      setAutoLockVal(vaultStatus?.auto_lock_minutes ?? 15);
       setActiveTab("status");
     }
   }, [isOpen]);
 
   useEffect(() => {
     if (isOpen && vaultStatus?.auto_lock_minutes !== undefined) {
-      setAutoLockVal(vaultStatus.auto_lock_minutes || 15);
+      setAutoLockVal(vaultStatus.auto_lock_minutes ?? 15);
     }
   }, [isOpen, vaultStatus?.auto_lock_minutes]);
 
@@ -121,12 +121,19 @@ export const VaultSettingsModal: React.FC<VaultSettingsModalProps> = ({
   };
 
   const handleSaveAutoLock = async (val: number) => {
+    const prevVal = autoLockVal;
     setAutoLockVal(val);
     try {
-      await onSetAutoLockMinutes(val);
-      onToast("info", `Интервал автоблокировки обновлен: ${val === 0 ? "Никогда" : val + " мин."}`);
-      await onRefreshStatus();
+      const ok = await onSetAutoLockMinutes(val);
+      if (ok) {
+        onToast("info", `Интервал автоблокировки обновлен: ${val === 0 ? "Никогда" : val + " мин."}`);
+        await onRefreshStatus();
+      } else {
+        setAutoLockVal(prevVal);
+        onToast("error", "Не удалось сохранить интервал автоблокировки");
+      }
     } catch {
+      setAutoLockVal(prevVal);
       onToast("error", "Не удалось сохранить интервал автоблокировки");
     }
   };

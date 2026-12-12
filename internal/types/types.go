@@ -37,6 +37,12 @@ type DeploymentPlan struct {
 	AdminCreationMode       string   `json:"admin_creation_mode"`       // "auto", "custom", "manual"
 	AdminUsername           string   `json:"admin_username"`            // custom admin username
 	AdminPassword           string   `json:"admin_password"`            // custom admin password
+	CascadeMode             string   `json:"cascade_mode"`              // "haproxy" or "realm"
+	RelayListenPort         int      `json:"relay_listen_port"`         // incoming port on RU bridge (default 443)
+	RelayTargetHost         string   `json:"relay_target_host"`         // foreign exit node IP or domain
+	RelayTargetPort         int      `json:"relay_target_port"`         // foreign exit node inbound port (default 443)
+	RelaySNI                string   `json:"relay_sni"`                 // optional SNI for HAProxy/Host
+	RelayProxyProtocol      bool     `json:"relay_proxy_protocol"`      // optional HAProxy send-proxy
 }
 
 type DNSResult struct {
@@ -94,6 +100,13 @@ type SavedServer struct {
 	XrayCoreType     string `json:"xray_core_type"`
 	ApiToken         string `json:"api_token,omitempty"`
 	NodeSecret       string `json:"node_secret,omitempty"`
+	CascadeMode      string `json:"cascade_mode,omitempty"`       // "haproxy" | "realm" | "xray-bridge"
+	RelayListenPort  int    `json:"relay_listen_port,omitempty"`  // incoming port on relay server
+	RelayTargetHost  string `json:"relay_target_host,omitempty"`  // target exit host/IP
+	RelayTargetPort  int    `json:"relay_target_port,omitempty"`  // target exit port
+	RelayTargetLabel string `json:"relay_target_label,omitempty"` // friendly label of target node
+	RelaySNI         string `json:"relay_sni,omitempty"`          // optional SNI filter / Host SNI
+	RelayProxyProto  bool   `json:"relay_proxy_proto,omitempty"`  // HAProxy send-proxy enabled
 }
 
 type VaultStatus struct {
@@ -239,12 +252,50 @@ type PanelSquadItem struct {
 }
 
 type PanelNodeItem struct {
-	UUID        string `json:"uuid"`
-	Name        string `json:"name"`
-	Address     string `json:"address"`
-	Port        int    `json:"port"`
-	Country     string `json:"country"`
-	IsConnected bool   `json:"is_connected"`
+	UUID              string `json:"uuid"`
+	Name              string `json:"name"`
+	Address           string `json:"address"`
+	Port              int    `json:"port"`
+	Country           string `json:"country"`
+	IsConnected       bool   `json:"is_connected"`
+	ActiveProfileUUID string `json:"active_profile_uuid,omitempty"`
+}
+
+type RelayHopCheckResult struct {
+	Success    bool   `json:"success"`
+	TargetHost string `json:"target_host"`
+	TargetPort int    `json:"target_port"`
+	LatencyMs  int    `json:"latency_ms"`
+	Message    string `json:"message"`
+	Error      string `json:"error,omitempty"`
+}
+
+type SetupSplitBridgeRequest struct {
+	ExitNodeAddress string `json:"exit_node_address"`
+	ExitProfileUUID string `json:"exit_profile_uuid"`
+	BridgePort      int    `json:"bridge_port"`
+	RUName          string `json:"ru_name"`
+	RUAddress       string `json:"ru_address"`
+	RUNodePort      int    `json:"ru_node_port"`
+	RUListenPort    int    `json:"ru_listen_port"`
+	RUSNI           string `json:"ru_sni"`
+	SplitRU         bool   `json:"split_ru"`
+	PublicSquadUUID string `json:"public_squad_uuid"`
+	CreateHost      bool   `json:"create_host"`
+	HostAddress     string `json:"host_address"`
+	HostRemark      string `json:"host_remark"`
+}
+
+type SetupSplitBridgeResponse struct {
+	Success          bool   `json:"success"`
+	NodeUUID         string `json:"node_uuid"`
+	SecretKey        string `json:"secret_key"`
+	RUProfileUUID    string `json:"ru_profile_uuid"`
+	BridgeInboundTag string `json:"bridge_inbound_tag"`
+	ServiceUsername  string `json:"service_username"`
+	HostCreated      bool   `json:"host_created"`
+	Message          string `json:"message"`
+	Error            string `json:"error,omitempty"`
 }
 
 type NodeSecurityAudit struct {

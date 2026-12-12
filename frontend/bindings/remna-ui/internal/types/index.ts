@@ -20,11 +20,14 @@ export {
     PanelSquadItem,
     PortProbeSummary,
     ProbeNodeResult,
+    RelayHopCheckResult,
     RestoreBackupResult,
     SSHTestResult,
     SavedServer,
     ServerMetrics,
     ServerStatusResult,
+    SetupSplitBridgeRequest,
+    SetupSplitBridgeResponse,
     VPNProbeResult,
     VaultStatus
 } from "./models.js";

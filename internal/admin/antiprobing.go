@@ -223,7 +223,13 @@ func ApplyAntiProbingFirewall(server types.SavedServer, panelIP string, clientPo
 	script := BuildAntiProbingScript(resolvedPanelIP, clientPorts, hideNodePort, stealthDrop, enableBBR, nodePort, server.Port)
 	script = strings.Replace(script, "\nset -e\n", `
 set -e
-CUSTOM_NODE_PORT=$(grep -E '^(NODE_PORT|APP_PORT)=' /opt/remnawave/node/.env /opt/remnawave/.env 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '"\r\n ' || true)
+CUSTOM_NODE_PORT=$(grep -E '^NODE_PORT=' /opt/remnawave/node/.env /opt/remnawave/.env 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '"\r\n ' || true)
+if [ -z "$CUSTOM_NODE_PORT" ]; then
+  CUSTOM_NODE_PORT=$(grep -oE 'NODE_PORT[=:][[:space:]]*[0-9]+' /opt/remnawave/node/docker-compose.yml /opt/remnawave/docker-compose.yml 2>/dev/null | head -n1 | grep -oE '[0-9]+' || true)
+fi
+if ! echo "$CUSTOM_NODE_PORT" | grep -qE '^[0-9]+$' || [ "${CUSTOM_NODE_PORT:-0}" -lt 1 ] || [ "${CUSTOM_NODE_PORT:-0}" -gt 65535 ]; then
+  CUSTOM_NODE_PORT=""
+fi
 `, 1)
 	if len(panelIPs) > 0 {
 		// Also guard against hardcoded 2222 mismatch when runtime CUSTOM_NODE_PORT differs

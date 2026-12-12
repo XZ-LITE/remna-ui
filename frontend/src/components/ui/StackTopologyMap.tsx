@@ -75,8 +75,11 @@ export const StackTopologyMap: React.FC<StackTopologyMapProps> = ({
 }) => {
   const containers = status?.containers || [];
 
-  const getContainerStatus = (name: string): "online" | "offline" | "disabled" => {
-    const found = containers.find((c: types.ContainerInfo) => c.name.toLowerCase().includes(name.toLowerCase()));
+  const getContainerStatus = (name: string, exact = false): "online" | "offline" | "disabled" => {
+    const target = name.toLowerCase();
+    const found =
+      containers.find((c: types.ContainerInfo) => c.name.toLowerCase() === target) ||
+      (!exact ? containers.find((c: types.ContainerInfo) => c.name.toLowerCase().includes(target)) : undefined);
     if (!found) return "disabled";
     return found.running ? "online" : "offline";
   };
@@ -87,12 +90,154 @@ export const StackTopologyMap: React.FC<StackTopologyMapProps> = ({
   const proxyName = proxyContainer ? proxyContainer.name : "remnawave-nginx";
   const proxyStatus = getContainerStatus(proxyName);
 
-  const panelStatus = getContainerStatus("remnawave");
-  const subStatus = getContainerStatus("subscription");
+  const subContainer = containers.find((c: types.ContainerInfo) => c.name.toLowerCase().includes("subscription"));
+  const subName = subContainer ? subContainer.name : "remnawave-subscription-page";
+
+  const panelStatus = getContainerStatus("remnawave", true);
+  const subStatus = getContainerStatus(subName);
   const nodeStatus = getContainerStatus("remnanode");
+  const relayStatus = getContainerStatus("remnawave-relay");
   const dbStatus = getContainerStatus("remnawave-db");
   const redisStatus = getContainerStatus("remnawave-redis");
   const warpActive = Boolean(status?.warp_active);
+
+  if (server.role === "relay") {
+    const mode = (server as any).cascade_mode === "realm" ? "Realm (TCP + UDP)" : "HAProxy (TCP / SNI)";
+    const listenPort = (server as any).relay_listen_port || 443;
+    const targetHost = (server as any).relay_target_host || "Exit Node";
+    const targetPort = (server as any).relay_target_port || 443;
+    const targetLabel = (server as any).relay_target_label || targetHost;
+
+    return (
+      <div className="win-topology-wrapper">
+        <div className="win-topology-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <Activity size={16} style={{ color: "var(--win-accent)" }} />
+            <span style={{ fontWeight: 600, fontSize: "13px", color: "var(--win-text-primary)" }}>
+              Топология каскадного моста (L4 Relay)
+            </span>
+          </div>
+          <span style={{ fontSize: "11px", color: "var(--win-text-tertiary)" }}>
+            Кликните по remnawave-relay для просмотра логов
+          </span>
+        </div>
+
+        <div className="win-topology-canvas">
+          <div className="win-topology-level">
+            <TopologyNode
+              icon={<Smartphone size={16} />}
+              title="Клиенты (Apps)"
+              subtitle="Подключение к RU-мосту"
+              port={`:${listenPort}`}
+              status="online"
+            />
+          </div>
+
+          <div className="win-topology-connector-v">
+            <ArrowDown size={14} />
+          </div>
+
+          <div className="win-topology-level">
+            <TopologyNode
+              icon={<Layers size={16} />}
+              title="remnawave-relay"
+              subtitle={`RU-мост · ${mode}`}
+              port={`:${listenPort} -> ${targetHost}:${targetPort}`}
+              status={relayStatus}
+              containerName="remnawave-relay"
+              onClick={() => onInspectLogs && onInspectLogs("remnawave-relay")}
+            />
+          </div>
+
+          <div className="win-topology-connector-v">
+            <ArrowDown size={14} />
+          </div>
+
+          <div className="win-topology-level">
+            <TopologyNode
+              icon={<Globe size={16} />}
+              title={targetLabel}
+              subtitle="Зарубежная выходная нода (Exit)"
+              port={`${targetHost}:${targetPort}`}
+              status={relayStatus === "online" ? "online" : "warning"}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if ((server as any).cascade_mode === "xray-bridge") {
+    const listenPort = (server as any).relay_listen_port || 443;
+    const targetHost = (server as any).relay_target_host || "Exit Node";
+    const targetPort = (server as any).relay_target_port || 9999;
+    const targetLabel = (server as any).relay_target_label || targetHost;
+
+    return (
+      <div className="win-topology-wrapper">
+        <div className="win-topology-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <Activity size={16} style={{ color: "var(--win-accent)" }} />
+            <span style={{ fontWeight: 600, fontSize: "13px", color: "var(--win-text-primary)" }}>
+              Топология Xray Split-Bridge (RU -&gt; Зарубежье)
+            </span>
+          </div>
+          <span style={{ fontSize: "11px", color: "var(--win-text-tertiary)" }}>
+            Кликните по remnanode для просмотра логов
+          </span>
+        </div>
+
+        <div className="win-topology-canvas">
+          <div className="win-topology-level">
+            <TopologyNode
+              icon={<Smartphone size={16} />}
+              title="Клиенты (Apps)"
+              subtitle="VLESS Reality вход на RU-ноду"
+              port={`:${listenPort}`}
+              status="online"
+            />
+          </div>
+
+          <div className="win-topology-connector-v">
+            <ArrowDown size={14} />
+          </div>
+
+          <div className="win-topology-level">
+            <TopologyNode
+              icon={<Radio size={16} />}
+              title="remnanode (RU Split-Bridge)"
+              subtitle="Серверный роутинг + блокировка BitTorrent"
+              port={`:${listenPort} / :2222`}
+              status={nodeStatus}
+              containerName="remnanode"
+              onClick={() => onInspectLogs && onInspectLogs("remnanode")}
+            />
+          </div>
+
+          <div className="win-topology-connector-v">
+            <ArrowDown size={14} />
+          </div>
+
+          <div className="win-topology-level" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", width: "100%", maxWidth: "560px" }}>
+            <TopologyNode
+              icon={<Zap size={15} />}
+              title="RU-ресурсы (DIRECT)"
+              subtitle="geoip:ru / geosite:category-ru"
+              port="Напрямую с RU"
+              status={nodeStatus === "online" ? "online" : "disabled"}
+            />
+            <TopologyNode
+              icon={<Globe size={15} />}
+              title={targetLabel}
+              subtitle="Мировой трафик через Bridge Inbound"
+              port={`${targetHost}:${targetPort}`}
+              status={nodeStatus === "online" ? "online" : "warning"}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="win-topology-wrapper">
@@ -191,8 +336,8 @@ export const StackTopologyMap: React.FC<StackTopologyMapProps> = ({
               subtitle="Страница клиентских подписок"
               port=":3010"
               status={subStatus}
-              containerName="remnawave-subscription-page"
-              onClick={() => onInspectLogs && onInspectLogs("remnawave-subscription-page")}
+              containerName={subName}
+              onClick={() => onInspectLogs && onInspectLogs(subName)}
             />
           </div>
 

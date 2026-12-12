@@ -232,6 +232,22 @@ func (a *App) DeploySelfStealDecoy(server types.SavedServer, domain string) type
 	return admin.DeploySelfStealDecoy(server, domain)
 }
 
+func (a *App) TestRelayHop(server types.SavedServer, targetHost string, targetPort int) types.RelayHopCheckResult {
+	return ssh.TestRelayHop(server, targetHost, targetPort)
+}
+
+func (a *App) CreateRelayHostInPanel(panelURL, apiToken, profileUUID, inboundUUID, relayAddress, remark, sni string, listenPort int) types.CommandResult {
+	return remnawave.CreateRelayHostInPanel(panelURL, apiToken, profileUUID, inboundUUID, relayAddress, remark, sni, listenPort)
+}
+
+func (a *App) SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBridgeRequest) types.SetupSplitBridgeResponse {
+	return remnawave.SetupSplitBridgeInPanel(panelURL, apiToken, req)
+}
+
+func (a *App) UpdateRelayTarget(server types.SavedServer, targetHost string, targetPort, listenPort int, sni string, proxyProtocol bool) types.CommandResult {
+	return admin.UpdateRelayTarget(server, targetHost, targetPort, listenPort, sni, proxyProtocol)
+}
+
 func (a *App) OpenBrowserURL(rawURL string) {
 	clean := strings.TrimSpace(rawURL)
 	if clean == "" {

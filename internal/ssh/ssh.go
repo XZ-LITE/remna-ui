@@ -318,6 +318,10 @@ func DeployRemotely(
 	plan types.DeploymentPlan,
 	emitLog func(status, msg string),
 ) (*types.RemoteDeployResult, error) {
+	if hasPlanComponent(plan.Components, "relay") {
+		return DeployRelayRemote(ctx, plan, emitLog)
+	}
+
 	host := plan.SshHost
 	port := plan.SshPort
 	if port == 0 {
@@ -1293,6 +1297,7 @@ echo "Decoy HTTP Status: $HTTP_CODE"
 
 func streamReader(r io.Reader, callback func(string)) {
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		text := scanner.Text()
 		if strings.TrimSpace(text) != "" {

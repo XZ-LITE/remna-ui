@@ -133,20 +133,20 @@ func TestLocalMachineEncryption(t *testing.T) {
 	defer os.RemoveAll(tempDir)
 
 	secret := "ssh-password-example-123"
-	enc := encryptLocalMachine(tempDir, "machine-abc-001", secret)
-	if !strings.HasPrefix(enc, prefixLocal) {
-		t.Fatalf("expected %s prefix, got %q", prefixLocal, enc)
+	enc, err := encryptLocalMachine(tempDir, "machine-abc-001", secret)
+	if err != nil || !strings.HasPrefix(enc, prefixLocal) {
+		t.Fatalf("expected %s prefix, got %q err=%v", prefixLocal, enc, err)
 	}
 
-	dec := decryptLocalMachine(tempDir, "machine-abc-001", enc)
-	if dec != secret {
-		t.Fatalf("decryptLocalMachine got %q, want %q", dec, secret)
+	dec, err := decryptLocalMachine(tempDir, "machine-abc-001", enc)
+	if err != nil || dec != secret {
+		t.Fatalf("decryptLocalMachine got %q err=%v, want %q", dec, err, secret)
 	}
 
-	// Wrong machine ID must NOT decrypt successfully
-	wrong := decryptLocalMachine(tempDir, "machine-other-999", enc)
-	if wrong == secret {
-		t.Fatalf("expected wrong machine ID not to decrypt secret")
+	// Wrong machine ID must return an error and NOT decrypt successfully
+	wrong, err := decryptLocalMachine(tempDir, "machine-other-999", enc)
+	if err == nil || wrong == secret {
+		t.Fatalf("expected wrong machine ID to fail decryption, got %q err=%v", wrong, err)
 	}
 }
 

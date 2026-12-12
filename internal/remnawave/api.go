@@ -17,8 +17,21 @@ import (
 	"remna-ui/internal/types"
 )
 
+var sharedHTTPClient = &http.Client{
+	Timeout: 25 * time.Second,
+	Transport: &http.Transport{
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 10,
+		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
 func cleanURL(rawURL string) string {
 	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return ""
+	}
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		u = "https://" + u
 	}
@@ -30,12 +43,7 @@ func cleanURL(rawURL string) string {
 }
 
 func getHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout: 25 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
-	}
+	return sharedHTTPClient
 }
 
 // TestPanelAPI verifies token and connectivity to the Remnawave Panel
@@ -351,12 +359,31 @@ func fetchActiveConfigProfile(targetURL, token, decoyDomain string, client *http
 	return candidateUUID, candidateInbounds, nil
 }
 
-func generateX25519Key() (string, error) {
+func generateX25519KeyPair() (string, string, error) {
 	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
-		return "", fmt.Errorf("сбой генерации приватного ключа X25519: %w", err)
+		return "", "", fmt.Errorf("сбой генерации приватного ключа X25519: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(priv.Bytes()), nil
+	privB64 := base64.RawURLEncoding.EncodeToString(priv.Bytes())
+	pubB64 := base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())
+	return privB64, pubB64, nil
+}
+
+func deriveX25519PublicKey(privB64 string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(privB64))
+	if err != nil {
+		return "", err
+	}
+	priv, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()), nil
+}
+
+func generateX25519Key() (string, error) {
+	priv, _, err := generateX25519KeyPair()
+	return priv, err
 }
 
 func createDefaultConfigProfile(targetURL, token string, decoyDomain, portMode string, torrentBlocker, blockSpamPorts bool, client *http.Client) (string, []string, error) {
@@ -834,9 +861,8 @@ func CreateHostInPanel(panelURL, apiToken, profileUUID, inboundUUID, hostAddress
 		remark = string(runes[:30])
 	}
 	cleanSNI := strings.TrimSpace(sni)
-	if cleanSNI == "" {
-		cleanSNI = hostAddress
-	}
+	// Do NOT fall back to hostAddress (raw IP is invalid TLS SNI and breaks Classic Reality / L4 Relays);
+	// leaving sni empty lets Remnawave inherit serverNames[0] from the linked inbound.
 
 	client := getHTTPClient()
 
@@ -1264,13 +1290,25 @@ func GetNodes(panelURL, apiToken string) ([]types.PanelNodeItem, error) {
 		if p, ok := m["port"].(float64); ok {
 			node.Port = int(p)
 		}
-		if c, ok := m["country"].(string); ok {
+		if c, ok := m["country"].(string); ok && c != "" {
 			node.Country = c
+		} else if cc, ok := m["countryCode"].(string); ok && cc != "" {
+			node.Country = cc
 		}
 		if conn, ok := m["isConnected"].(bool); ok {
 			node.IsConnected = conn
 		} else if conn, ok := m["is_connected"].(bool); ok {
 			node.IsConnected = conn
+		}
+		if cp, ok := m["configProfile"].(map[string]any); ok {
+			if ap, ok := cp["activeConfigProfileUuid"].(string); ok {
+				node.ActiveProfileUUID = ap
+			}
+		}
+		if node.ActiveProfileUUID == "" {
+			if ap, ok := m["activeConfigProfileUuid"].(string); ok {
+				node.ActiveProfileUUID = ap
+			}
 		}
 		nodes = append(nodes, node)
 	}

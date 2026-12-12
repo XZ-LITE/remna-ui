@@ -153,6 +153,29 @@ func WriteOutputFiles(plan types.DeploymentPlan, targetDir string) types.Generat
 		_ = writeFile(filepath.Join("subscription", "docker-compose.yml"), RenderSubscriptionCompose(plan.SubscriptionMode))
 	}
 
+	// 6.5. Cascade L4 Relay (HAProxy / Realm)
+	if hasComponent(plan.Components, "relay") {
+		mode := plan.CascadeMode
+		if mode != "realm" {
+			mode = "haproxy"
+		}
+		if mode == "realm" {
+			cfg, err := RenderRealmConfig(plan.RelayListenPort, plan.RelayTargetHost, plan.RelayTargetPort)
+			if err != nil {
+				return types.GenerateResult{Success: false, Error: err.Error()}
+			}
+			_ = writeFile(filepath.Join("relay", "realm.toml"), cfg)
+			_ = writeFile(filepath.Join("relay", "docker-compose.yml"), RenderRealmCompose())
+		} else {
+			cfg, err := RenderHAProxyConfig(plan.RelayListenPort, plan.RelayTargetHost, plan.RelayTargetPort, plan.RelaySNI, plan.RelayProxyProtocol)
+			if err != nil {
+				return types.GenerateResult{Success: false, Error: err.Error()}
+			}
+			_ = writeFile(filepath.Join("relay", "haproxy.cfg"), cfg)
+			_ = writeFile(filepath.Join("relay", "docker-compose.yml"), RenderHAProxyCompose())
+		}
+	}
+
 	// 7. Scripts
 	deployShPath := filepath.Join(cleanDir, "deploy.sh")
 	_ = os.WriteFile(deployShPath, []byte(RenderDeploySh()), 0755)

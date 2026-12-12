@@ -92,6 +92,12 @@ export function CreateNodeInPanel(panelURL: string, apiToken: string, req: types
     });
 }
 
+export function CreateRelayHostInPanel(panelURL: string, apiToken: string, profileUUID: string, inboundUUID: string, relayAddress: string, remark: string, sni: string, listenPort: number): $CancellablePromise<types$0.CommandResult> {
+    return $Call.ByID(2227463115, panelURL, apiToken, profileUUID, inboundUUID, relayAddress, remark, sni, listenPort).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 export function DeleteServer(id: string): $CancellablePromise<boolean> {
     return $Call.ByID(963928181, id);
 }
@@ -286,19 +292,31 @@ export function SetSecureValue(key: string, value: string): $CancellablePromise<
     });
 }
 
+export function SetupSplitBridgeInPanel(panelURL: string, apiToken: string, req: types$0.SetupSplitBridgeRequest): $CancellablePromise<types$0.SetupSplitBridgeResponse> {
+    return $Call.ByID(1038765346, panelURL, apiToken, req).then(($result: any) => {
+        return $$createType20($result);
+    });
+}
+
 export function StartDeployment(plan: types$0.DeploymentPlan): $CancellablePromise<void> {
     return $Call.ByID(3926229120, plan);
 }
 
 export function TestPanelAPI(panelURL: string, apiToken: string): $CancellablePromise<types$0.PanelInfoResult> {
     return $Call.ByID(2892355839, panelURL, apiToken).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType21($result);
+    });
+}
+
+export function TestRelayHop(server: types$0.SavedServer, targetHost: string, targetPort: number): $CancellablePromise<types$0.RelayHopCheckResult> {
+    return $Call.ByID(243483729, server, targetHost, targetPort).then(($result: any) => {
+        return $$createType22($result);
     });
 }
 
 export function TestSSH(host: string, port: number, user: string, password: string, keyPath: string): $CancellablePromise<types$0.SSHTestResult> {
     return $Call.ByID(4121859417, host, port, user, password, keyPath).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType23($result);
     });
 }
 
@@ -322,6 +340,12 @@ export function UninstallStack(server: types$0.SavedServer, purgeData: boolean):
 
 export function UnlockVault(password: string): $CancellablePromise<types$0.CommandResult> {
     return $Call.ByID(2387715367, password).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+export function UpdateRelayTarget(server: types$0.SavedServer, targetHost: string, targetPort: number, listenPort: number, sni: string, proxyProtocol: boolean): $CancellablePromise<types$0.CommandResult> {
+    return $Call.ByID(3987928560, server, targetHost, targetPort, listenPort, sni, proxyProtocol).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -353,5 +377,7 @@ const $$createType16 = $Create.Array($$createType15);
 const $$createType17 = types$0.VaultStatus.createFrom;
 const $$createType18 = types$0.VPNProbeResult.createFrom;
 const $$createType19 = types$0.RestoreBackupResult.createFrom;
-const $$createType20 = types$0.PanelInfoResult.createFrom;
-const $$createType21 = types$0.SSHTestResult.createFrom;
+const $$createType20 = types$0.SetupSplitBridgeResponse.createFrom;
+const $$createType21 = types$0.PanelInfoResult.createFrom;
+const $$createType22 = types$0.RelayHopCheckResult.createFrom;
+const $$createType23 = types$0.SSHTestResult.createFrom;

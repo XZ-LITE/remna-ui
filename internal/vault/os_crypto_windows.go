@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -56,6 +57,7 @@ func encryptDPAPI(secret string) (string, error) {
 		0x01, // CRYPTPROTECT_UI_FORBIDDEN
 		uintptr(unsafe.Pointer(&outBlob)),
 	)
+	runtime.KeepAlive(bytesData)
 	if r == 0 || outBlob.pbData == nil {
 		return "", fmt.Errorf("ошибка DPAPI шифрования: %v", callErr)
 	}
@@ -88,10 +90,16 @@ func decryptDPAPI(encrypted string) (string, error) {
 		0x01, // CRYPTPROTECT_UI_FORBIDDEN
 		uintptr(unsafe.Pointer(&outBlob)),
 	)
+	runtime.KeepAlive(data)
 	if r == 0 || outBlob.pbData == nil {
 		return "", fmt.Errorf("ошибка DPAPI расшифровки: %v", callErr)
 	}
-	defer syscall.LocalFree(syscall.Handle(unsafe.Pointer(outBlob.pbData)))
+	defer func() {
+		for i := uint32(0); i < outBlob.cbData; i++ {
+			*(*byte)(unsafe.Pointer(uintptr(unsafe.Pointer(outBlob.pbData)) + uintptr(i))) = 0
+		}
+		_, _ = syscall.LocalFree(syscall.Handle(unsafe.Pointer(outBlob.pbData)))
+	}()
 	outBytes := make([]byte, outBlob.cbData)
 	for i := uint32(0); i < outBlob.cbData; i++ {
 		outBytes[i] = *(*byte)(unsafe.Pointer(uintptr(unsafe.Pointer(outBlob.pbData)) + uintptr(i)))

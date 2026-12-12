@@ -186,38 +186,45 @@ func CheckIPBlock(host string, port int) types.IPBlockCheckResult {
 		},
 	}
 
-	// 4. Synthesize unified multi-port verdict
-	overallStatus := resP1.Status
-	overallSummary := resP1.Summary
-	isRKNBlocked := resP1.IsRKNBlocked || resP2.IsRKNBlocked
+	// 4. Synthesize unified multi-port verdict (normalize SSH vs VPN roles when port == 443)
+	sshRes, vpnRes := resP1, resP2
+	sshPort, vpnPort := port, altPort
+	if port == 443 {
+		sshRes, vpnRes = resP2, resP1
+		sshPort, vpnPort = altPort, port
+	}
 
-	if resP1.Status == "clean" && resP2.Status == "clean" {
+	overallStatus := vpnRes.Status
+	overallSummary := vpnRes.Summary
+	isRKNBlocked := sshRes.IsRKNBlocked || vpnRes.IsRKNBlocked
+
+	if sshRes.Status == "clean" && vpnRes.Status == "clean" {
 		overallStatus = "clean"
 		isRKNBlocked = false
 		overallSummary = "Все ключевые порты доступны из РФ (SSH 22 и VPN 443 подтверждены, фильтрация ТСПУ отсутствует)."
 		if isVPNDetected && clientCountry != "" {
 			overallSummary += fmt.Sprintf(" Ваше локальное соединение через VPN (%s) также подтверждает доступность хоста.", clientCountry)
 		}
-	} else if (resP1.Status == "clean" || resP1.Status == "partial") && resP2.Status == "blocked" {
+	} else if (sshRes.Status == "clean" || sshRes.Status == "partial") && vpnRes.Status == "blocked" {
 		overallStatus = "blocked"
 		isRKNBlocked = true
-		overallSummary = fmt.Sprintf("Высокий риск блокировки ТСПУ: порт SSH (%d) доступен, однако рабочий VPN-порт (%d) полностью заблокирован на магистральных операторах РФ! Клиенты не смогут подключиться к ноде без смены IP.", port, altPort)
-	} else if resP1.Status == "blocked" && (resP2.Status == "clean" || resP2.Status == "partial") {
+		overallSummary = fmt.Sprintf("Высокий риск блокировки ТСПУ: порт SSH (%d) доступен, однако рабочий VPN-порт (%d) полностью заблокирован на магистральных операторах РФ! Клиенты не смогут подключиться к ноде без смены IP.", sshPort, vpnPort)
+	} else if sshRes.Status == "blocked" && (vpnRes.Status == "clean" || vpnRes.Status == "partial") {
 		overallStatus = "partial"
 		isRKNBlocked = true
-		overallSummary = fmt.Sprintf("Селективная блокировка ТСПУ: рабочий порт VPN (%d) доступен в РФ, но порт управления SSH (%d) сбрасывается ТСПУ.", altPort, port)
-	} else if resP1.Status == "blocked" && resP2.Status == "blocked" {
+		overallSummary = fmt.Sprintf("Селективная блокировка ТСПУ: рабочий порт VPN (%d) доступен в РФ, но порт управления SSH (%d) сбрасывается ТСПУ.", vpnPort, sshPort)
+	} else if sshRes.Status == "blocked" && vpnRes.Status == "blocked" {
 		overallStatus = "blocked"
 		isRKNBlocked = true
-		overallSummary = fmt.Sprintf("Полная блокировка IP-адреса в РФ (ТСПУ / РКН): ни порт управления (%d), ни порт VPN (%d) не отвечают из России. Рекомендуется запросить замену IP у хостинга.", port, altPort)
-	} else if resP1.Status == "offline" && resP2.Status == "clean" {
+		overallSummary = fmt.Sprintf("Полная блокировка IP-адреса в РФ (ТСПУ / РКН): ни порт управления (%d), ни порт VPN (%d) не отвечают из России. Рекомендуется запросить замену IP у хостинга.", sshPort, vpnPort)
+	} else if sshRes.Status == "offline" && vpnRes.Status == "clean" {
 		overallStatus = "clean"
 		isRKNBlocked = false
-		overallSummary = fmt.Sprintf("Рабочий порт VPN (%d) чист и доступен в РФ. Порт SSH (%d) закрыт сетевым экраном хостинга.", altPort, port)
-	} else if resP1.Status == "offline" && resP2.Status == "offline" {
+		overallSummary = fmt.Sprintf("Рабочий порт VPN (%d) чист и доступен в РФ. Порт SSH (%d) закрыт сетевым экраном хостинга.", vpnPort, sshPort)
+	} else if sshRes.Status == "offline" && vpnRes.Status == "offline" {
 		overallStatus = "offline"
 		isRKNBlocked = false
-		overallSummary = fmt.Sprintf("Сервер не отвечает ни на порту %d, ни на порту %d (ни из РФ, ни из Европы). Проверьте включен ли VPS и настроен ли файрвол.", port, altPort)
+		overallSummary = fmt.Sprintf("Сервер не отвечает ни на порту %d, ни на порту %d (ни из РФ, ни из Европы). Проверьте включен ли VPS и настроен ли файрвол.", sshPort, vpnPort)
 	}
 
 	finalRes := types.IPBlockCheckResult{

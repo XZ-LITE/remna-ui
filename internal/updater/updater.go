@@ -20,7 +20,7 @@ import (
 )
 
 // CurrentVersion defines the single canonical version compiled into Remnawave UI.
-const CurrentVersion = "1.1.2"
+const CurrentVersion = "1.1.3"
 
 const (
 	defaultRepo         = "XZ-LITE/remna-ui"
@@ -143,6 +143,13 @@ func SelectReleaseAsset(assets []GitHubAsset, goos, goarch string) (GitHubAsset,
 	if len(candidates) == 0 {
 		return GitHubAsset{}, false
 	}
+	isWrongArch := func(name string) bool {
+		l := strings.ToLower(name)
+		if goarch == "arm64" {
+			return (strings.Contains(l, "amd64") || strings.Contains(l, "x86_64") || strings.Contains(l, "x64")) && !strings.Contains(l, "universal")
+		}
+		return (strings.Contains(l, "arm64") || strings.Contains(l, "aarch64")) && !strings.Contains(l, "universal")
+	}
 	for _, c := range candidates {
 		if goos == "darwin" && strings.Contains(strings.ToLower(c.Name), "universal") {
 			return c, true
@@ -151,7 +158,12 @@ func SelectReleaseAsset(assets []GitHubAsset, goos, goarch string) (GitHubAsset,
 			return c, true
 		}
 	}
-	return candidates[0], true
+	for _, c := range candidates {
+		if !isWrongArch(c.Name) {
+			return c, true
+		}
+	}
+	return GitHubAsset{}, false
 }
 
 func normalizeRepo(repo string) string {
@@ -161,7 +173,12 @@ func normalizeRepo(repo string) string {
 	}
 	clean = strings.TrimPrefix(clean, "https://github.com/")
 	clean = strings.TrimPrefix(clean, "http://github.com/")
-	return strings.Trim(clean, "/")
+	clean = strings.Trim(clean, "/")
+	parts := strings.Split(clean, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return defaultRepo
+	}
+	return clean
 }
 
 // Check queries GitHub Releases for a newer version matching the running platform.
@@ -349,7 +366,18 @@ func DownloadAndInstall(
 		Message: "Подключение к серверу обновлений...",
 	})
 
-	client := &http.Client{Timeout: 10 * time.Minute}
+	client := &http.Client{
+		Timeout: 10 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("слишком много редиректов при скачивании обновления")
+			}
+			if !IsTrustedDownloadURL(req.URL.String()) {
+				return fmt.Errorf("редирект на недоверенный хост: %s", req.URL.Hostname())
+			}
+			return nil
+		},
+	}
 	req, err := http.NewRequest("GET", downloadURL, nil)
 	if err != nil {
 		msg := err.Error()
@@ -450,22 +478,25 @@ func DownloadAndInstall(
 		return types.CommandResult{Success: false, Error: msg}
 	}
 
-	// Verify SHA-256 checksum if provided by release metadata
+	// Require SHA-256 verification (fail closed when missing)
 	cleanExpected := ExtractSHA256(expectedSHA256)
 	actualHash := hex.EncodeToString(hasher.Sum(nil))
-	if cleanExpected != "" {
-		safeEmit(types.UpdateProgressEvent{
-			Stage:           "verifying",
-			Percent:         85,
-			DownloadedBytes: downloaded,
-			TotalBytes:      totalBytes,
-			Message:         "Проверка контрольной суммы SHA-256...",
-		})
-		if !strings.EqualFold(actualHash, cleanExpected) {
-			msg := fmt.Sprintf("Ошибка проверки целостности SHA-256 (ожидалось %s, получено %s)", cleanExpected[:12], actualHash[:12])
-			safeEmit(types.UpdateProgressEvent{Stage: "error", Message: msg})
-			return types.CommandResult{Success: false, Error: msg}
-		}
+	if cleanExpected == "" {
+		msg := "Отсутствует контрольная сумма SHA-256 для обновления — автоматическая установка отклонена в целях безопасности."
+		safeEmit(types.UpdateProgressEvent{Stage: "error", Message: msg})
+		return types.CommandResult{Success: false, Error: msg}
+	}
+	safeEmit(types.UpdateProgressEvent{
+		Stage:           "verifying",
+		Percent:         85,
+		DownloadedBytes: downloaded,
+		TotalBytes:      totalBytes,
+		Message:         "Проверка контрольной суммы SHA-256...",
+	})
+	if !strings.EqualFold(actualHash, cleanExpected) {
+		msg := fmt.Sprintf("Ошибка проверки целостности SHA-256 (ожидалось %s, получено %s)", cleanExpected[:12], actualHash[:12])
+		safeEmit(types.UpdateProgressEvent{Stage: "error", Message: msg})
+		return types.CommandResult{Success: false, Error: msg}
 	}
 
 	safeEmit(types.UpdateProgressEvent{

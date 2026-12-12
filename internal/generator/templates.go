@@ -4,10 +4,21 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"remna-ui/internal/dns"
 )
+
+var safeSecretGateRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+
+func sanitizeSecretGate(raw string) string {
+	clean := strings.TrimLeft(strings.TrimSpace(raw), "/")
+	if clean == "" || !safeSecretGateRe.MatchString(clean) {
+		return ""
+	}
+	return clean
+}
 
 func randomHex(bytes int) string {
 	b := make([]byte, bytes)
@@ -423,10 +434,10 @@ func RenderNodeCompose(nodePort int, secretKey string) string {
 
 // buildNginxGateSnippets constructs Secret Gate, API/sub bypass, and non-looping @camo blocks for Nginx configs.
 func buildNginxGateSnippets(secretGate string, useCamouflage bool, maxAge int, realIPVar, forwardedForVar string) (gateBlock, gateCheck, camoLocation string) {
-	if secretGate == "" {
+	cleanGate := sanitizeSecretGate(secretGate)
+	if cleanGate == "" {
 		return "", "", ""
 	}
-	cleanGate := strings.TrimLeft(strings.TrimSpace(secretGate), "/")
 	gateBlock = fmt.Sprintf(`
     # eGames Security Gate
     location = /%s {
@@ -647,7 +658,8 @@ func RenderCaddyfile(domain, subDomain string, subEnabled bool, secretGate strin
 `, cleanSub)
 	}
 
-	if secretGate == "" {
+	cleanGate := sanitizeSecretGate(secretGate)
+	if cleanGate == "" {
 		return fmt.Sprintf(`%s {
     encode zstd gzip
     reverse_proxy remnawave:3000
@@ -655,7 +667,6 @@ func RenderCaddyfile(domain, subDomain string, subEnabled bool, secretGate strin
 %s`, cleanDomain, subBlock)
 	}
 
-	cleanGate := strings.TrimLeft(strings.TrimSpace(secretGate), "/")
 	fallbackAction := `respond "Not Found" 404`
 	if useCamouflage {
 		fallbackAction = `root * /var/www/html
@@ -685,7 +696,7 @@ func RenderCaddyfile(domain, subDomain string, subEnabled bool, secretGate strin
         %s
     }
 }
-%s`, cleanDomain, cleanGate, cleanGate, cleanGate, fallbackAction, subBlock)
+%s`, cleanDomain, cleanGate, cleanGate, regexp.QuoteMeta(cleanGate), fallbackAction, subBlock)
 }
 
 func RenderCaddyCompose() string {
@@ -998,6 +1009,23 @@ if [ -d "./node" ]; then
     (cd node && docker compose up -d)
 fi
 
+if [ -d "./relay" ]; then
+    echo "==> Starting Cascade L4 Relay..."
+    if [ -f "./relay/realm.toml" ] && [ ! -f "./relay/realm" ]; then
+        ARCH=$(uname -m)
+        case "$ARCH" in
+            x86_64|amd64) REALM_ARCH="x86_64-unknown-linux-musl" ;;
+            aarch64|arm64) REALM_ARCH="aarch64-unknown-linux-musl" ;;
+            *) echo "Unsupported arch: $ARCH"; exit 1 ;;
+        esac
+        curl -fL "https://github.com/zhboner/realm/releases/latest/download/realm-${REALM_ARCH}.tar.gz" -o /tmp/realm.tar.gz
+        tar -xzf /tmp/realm.tar.gz -C ./relay realm
+        chmod +x ./relay/realm
+        rm -f /tmp/realm.tar.gz
+    fi
+    (cd relay && docker compose up -d)
+fi
+
 echo ""
 echo "==> All configured components have been deployed successfully!"
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
@@ -1012,7 +1040,7 @@ param(
 )
 
 $targetDir = "/opt/remnawave"
-Write-Host "==> Copying setup files to $Server:$targetDir ..." -ForegroundColor Cyan
+Write-Host "==> Copying setup files to ${Server}:${targetDir} ..." -ForegroundColor Cyan
 ssh $Server "mkdir -p $targetDir"
 scp -r ./* "${Server}:${targetDir}/"
 
