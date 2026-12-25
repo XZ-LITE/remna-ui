@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -12,18 +13,25 @@ func TestSSHPool_KeyGeneration(t *testing.T) {
 		Host:     "1.2.3.4",
 		Port:     22,
 		Username: "root",
+		Password: "pw1",
 	}
 	key1 := getSSHKey(s1)
-	if key1 != "1.2.3.4:22:root" {
-		t.Errorf("expected 1.2.3.4:22:root, got %s", key1)
+	if !strings.HasPrefix(key1, "1.2.3.4:22:root:") {
+		t.Errorf("expected prefix 1.2.3.4:22:root:, got %s", key1)
+	}
+
+	s1DiffPass := s1
+	s1DiffPass.Password = "pw2"
+	if getSSHKey(s1DiffPass) == key1 {
+		t.Errorf("expected different pool keys for different passwords")
 	}
 
 	sDefaultPort := types.SavedServer{
 		Host: "example.com",
 	}
 	key2 := getSSHKey(sDefaultPort)
-	if key2 != "example.com:22:root" {
-		t.Errorf("expected example.com:22:root, got %s", key2)
+	if !strings.HasPrefix(key2, "example.com:22:root:") {
+		t.Errorf("expected prefix example.com:22:root:, got %s", key2)
 	}
 }
 

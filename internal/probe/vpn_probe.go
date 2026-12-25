@@ -142,11 +142,14 @@ func ProbeVPNNodeTraffic(
 		res.E2ELatencyMs = e2eLatency
 		res.E2EError = e2eErr
 	} else {
-		// If no runner or VLESS link, fallback to TLS handshake verification
-		res.E2ESuccess = res.TLSHandshake
-		res.E2ELatencyMs = res.TLSLatencyMs
+		// No real VLESS/egress runner was provided — do not fabricate HTTP 204 E2E success.
+		res.E2ESuccess = false
+		res.E2EHTTPCode = 0
+		res.E2ELatencyMs = 0
 		if res.TLSHandshake {
-			res.E2EHTTPCode = 204
+			res.E2EError = "Выполнялась только проверка TCP/TLS (без сквозного VLESS E2E-теста)"
+		} else {
+			res.E2EError = "Проверка E2E пропущена из-за ошибки TLS"
 		}
 	}
 
@@ -157,8 +160,12 @@ func ProbeVPNNodeTraffic(
 		res.Status = "offline"
 	} else if res.TCPConnected && res.TLSHandshake && res.E2ESuccess {
 		res.Status = "clean"
-		res.Summary = fmt.Sprintf("VPN-трафик проходит успешно. Задержка TCP: %d мс, TLS Handshake (%s): %d мс, E2E HTTP 204: %d мс. Фильтрация ТСПУ отсутствует.",
-			res.TCPLatencyMs, res.TLSVersion, res.TLSLatencyMs, res.E2ELatencyMs)
+		res.Summary = fmt.Sprintf("VPN-трафик проходит успешно. Задержка TCP: %d мс, TLS Handshake (%s): %d мс, E2E HTTP %d: %d мс. Фильтрация ТСПУ отсутствует.",
+			res.TCPLatencyMs, res.TLSVersion, res.TLSLatencyMs, res.E2EHTTPCode, res.E2ELatencyMs)
+	} else if res.TCPConnected && res.TLSHandshake && egressRunner == nil && customVless == "" {
+		res.Status = "clean"
+		res.Summary = fmt.Sprintf("TCP (%d мс) и TLS Handshake (%s, %d мс) прошли успешно. Сквозной E2E VLESS-тест не выполнялся.",
+			res.TCPLatencyMs, res.TLSVersion, res.TLSLatencyMs)
 	} else if res.TCPConnected && res.TLSHandshake && !res.E2ESuccess {
 		res.Status = "degraded"
 		res.Summary = fmt.Sprintf("Рукопожатие TLS успешно (%d мс), но сквозной E2E-трафик не подтвержден (%s). Проверьте Xray и маршрутизацию.",
@@ -204,13 +211,22 @@ func runVlessClientProbe(vlessURI string) (bool, int, int, string) {
 	if err != nil {
 		return false, 0, 0, fmt.Sprintf("Некорректный VLESS URI: %v", err)
 	}
+	if !strings.EqualFold(parsed.Scheme, "vless") {
+		return false, 0, 0, "Ожидается ссылка со схемой vless://"
+	}
 
-	host := parsed.Hostname()
+	host := strings.TrimSpace(parsed.Hostname())
+	if host == "" {
+		return false, 0, 0, "В VLESS URI не указан хост"
+	}
 	portStr := parsed.Port()
 	if portStr == "" {
 		portStr = "443"
 	}
-	port, _ := strconv.Atoi(portStr)
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return false, 0, 0, fmt.Sprintf("Некорректный порт в VLESS URI: %q", portStr)
+	}
 
 	sni := parsed.Query().Get("sni")
 	if sni == "" {
@@ -230,6 +246,7 @@ func runVlessClientProbe(vlessURI string) (bool, int, int, string) {
 	}
 	defer conn.Close()
 
-	latency := int(time.Since(start).Milliseconds())
-	return true, 204, latency, ""
+	_ = int(time.Since(start).Milliseconds())
+	// Do not fabricate HTTP 204 success because no real VLESS Reality framing/HTTP probe was executed.
+	return false, 0, 0, "Выполнена только проверка TCP/TLS по ссылке VLESS; полный E2E HTTP 204 требует встроенного Xray-клиента"
 }

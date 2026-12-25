@@ -65,12 +65,50 @@ func resolveStoreDir() string {
 		subDir = "remnawave"
 	}
 	if filepath.IsAbs(subDir) {
-		_ = os.MkdirAll(subDir, 0755)
+		_ = os.MkdirAll(subDir, 0700)
 		return subDir
 	}
 	targetDir := filepath.Join(appData, subDir)
-	_ = os.MkdirAll(targetDir, 0755)
+	_ = os.MkdirAll(targetDir, 0700)
 	return targetDir
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-vault-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (m *Manager) configPath() string {
@@ -141,7 +179,7 @@ func (m *Manager) saveConfigLocked() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.configPath(), data, 0600)
+	return writeFileAtomic(m.configPath(), data, 0600)
 }
 
 func (m *Manager) Touch() {
@@ -262,8 +300,16 @@ func (m *Manager) SetMasterPassword(oldPass, newPass string, reencryptFn func(de
 	}
 	var oldKeyCopy []byte
 	if m.config.Enabled {
-		salt, _ := hex.DecodeString(m.config.SaltHex)
-		storedVerifier, _ := hex.DecodeString(m.config.VerifierHex)
+		salt, err := hex.DecodeString(m.config.SaltHex)
+		if err != nil || len(salt) == 0 {
+			m.mu.Unlock()
+			return errors.New("повреждена соль хранилища мастер-пароля")
+		}
+		storedVerifier, err := hex.DecodeString(m.config.VerifierHex)
+		if err != nil || len(storedVerifier) == 0 {
+			m.mu.Unlock()
+			return errors.New("поврежден проверочный хэш мастер-пароля")
+		}
 		oldKey := crypto.DeriveKey(oldPass, salt)
 		if !crypto.VerifyKey(oldKey, salt, storedVerifier) {
 			crypto.Memclr(oldKey)
@@ -314,6 +360,23 @@ func (m *Manager) SetMasterPassword(oldPass, newPass string, reencryptFn func(de
 		return "enc:vault:" + enc, nil
 	}
 
+	// Prepare re-encrypted vault_secrets.json BEFORE mutating servers.json so failures leave all files untouched.
+	m.mu.Lock()
+	stagedSecretsBytes, oldSecretsBytes, hasSecretsFile, err := m.prepareReencryptedSecureValuesLocked(decryptOld, encryptNew)
+	m.mu.Unlock()
+	if err != nil {
+		crypto.Memclr(newKey)
+		return fmt.Errorf("ошибка перешифрования системных токенов: %w", err)
+	}
+
+	// Snapshot servers.json before reencryptFn so we can roll back on final commit failure.
+	var oldServersBytes []byte
+	hasServersFile := false
+	if raw, readErr := os.ReadFile(m.serversPath()); readErr == nil {
+		oldServersBytes = raw
+		hasServersFile = true
+	}
+
 	if reencryptFn != nil {
 		if err := reencryptFn(decryptOld, encryptNew); err != nil {
 			crypto.Memclr(newKey)
@@ -328,9 +391,14 @@ func (m *Manager) SetMasterPassword(oldPass, newPass string, reencryptFn func(de
 	oldConfig := m.config
 	wasUnlocked := m.isUnlocked
 
-	if err := m.reencryptSecureValuesLocked(decryptOld, encryptNew); err != nil {
-		crypto.Memclr(newKey)
-		return fmt.Errorf("ошибка перешифрования системных токенов: %w", err)
+	if hasSecretsFile {
+		if err := writeFileAtomic(m.secretsPath(), stagedSecretsBytes, 0600); err != nil {
+			if hasServersFile {
+				_ = writeFileAtomic(m.serversPath(), oldServersBytes, 0600)
+			}
+			crypto.Memclr(newKey)
+			return fmt.Errorf("ошибка сохранения системных токенов: %w", err)
+		}
 	}
 
 	m.config = VaultConfigFile{
@@ -344,6 +412,12 @@ func (m *Manager) SetMasterPassword(oldPass, newPass string, reencryptFn func(de
 	}
 
 	if err := m.saveConfigLocked(); err != nil {
+		if hasSecretsFile {
+			_ = writeFileAtomic(m.secretsPath(), oldSecretsBytes, 0600)
+		}
+		if hasServersFile {
+			_ = writeFileAtomic(m.serversPath(), oldServersBytes, 0600)
+		}
 		m.config = oldConfig
 		m.activeKey = oldActiveKey
 		m.isUnlocked = wasUnlocked
@@ -376,8 +450,16 @@ func (m *Manager) DisableMasterPassword(currentPass string, reencryptFn func(dec
 		return nil
 	}
 
-	salt, _ := hex.DecodeString(m.config.SaltHex)
-	storedVerifier, _ := hex.DecodeString(m.config.VerifierHex)
+	salt, err := hex.DecodeString(m.config.SaltHex)
+	if err != nil || len(salt) == 0 {
+		m.mu.Unlock()
+		return errors.New("повреждена соль хранилища мастер-пароля")
+	}
+	storedVerifier, err := hex.DecodeString(m.config.VerifierHex)
+	if err != nil || len(storedVerifier) == 0 {
+		m.mu.Unlock()
+		return errors.New("поврежден проверочный хэш мастер-пароля")
+	}
 	curKey := crypto.DeriveKey(currentPass, salt)
 	if !crypto.VerifyKey(curKey, salt, storedVerifier) {
 		crypto.Memclr(curKey)
@@ -408,6 +490,20 @@ func (m *Manager) DisableMasterPassword(currentPass string, reencryptFn func(dec
 		return m.encryptOSSecret(plain)
 	}
 
+	m.mu.Lock()
+	stagedSecretsBytes, oldSecretsBytes, hasSecretsFile, err := m.prepareReencryptedSecureValuesLocked(decryptOld, encryptNew)
+	m.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("ошибка перешифрования токенов: %w", err)
+	}
+
+	var oldServersBytes []byte
+	hasServersFile := false
+	if raw, readErr := os.ReadFile(m.serversPath()); readErr == nil {
+		oldServersBytes = raw
+		hasServersFile = true
+	}
+
 	if reencryptFn != nil {
 		if err := reencryptFn(decryptOld, encryptNew); err != nil {
 			return fmt.Errorf("ошибка перешифрования серверов в OS-защиту: %w", err)
@@ -417,17 +513,28 @@ func (m *Manager) DisableMasterPassword(currentPass string, reencryptFn func(dec
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if err := m.reencryptSecureValuesLocked(decryptOld, encryptNew); err != nil {
-		return fmt.Errorf("ошибка перешифрования токенов: %w", err)
+	if hasSecretsFile {
+		if err := writeFileAtomic(m.secretsPath(), stagedSecretsBytes, 0600); err != nil {
+			if hasServersFile {
+				_ = writeFileAtomic(m.serversPath(), oldServersBytes, 0600)
+			}
+			return fmt.Errorf("ошибка сохранения токенов: %w", err)
+		}
+	}
+
+	if err := os.Remove(m.configPath()); err != nil && !os.IsNotExist(err) {
+		if hasSecretsFile {
+			_ = writeFileAtomic(m.secretsPath(), oldSecretsBytes, 0600)
+		}
+		if hasServersFile {
+			_ = writeFileAtomic(m.serversPath(), oldServersBytes, 0600)
+		}
+		return fmt.Errorf("не удалось удалить конфигурацию хранилища: %w", err)
 	}
 
 	if len(m.activeKey) > 0 {
 		crypto.Memclr(m.activeKey)
 		m.activeKey = nil
-	}
-
-	if err := os.Remove(m.configPath()); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("не удалось удалить конфигурацию хранилища: %w", err)
 	}
 	m.configErr = ""
 	m.config = VaultConfigFile{
@@ -511,11 +618,14 @@ func (m *Manager) DecryptSecret(encrypted string) (string, error) {
 }
 
 func (m *Manager) SetSecureValue(key, value string) error {
-	m.Touch()
 	cleanKey := strings.TrimSpace(key)
 	if cleanKey == "" {
 		return errors.New("ключ не может быть пустым")
 	}
+
+	// Check auto-lock & encrypt under rekeyMu read lock so concurrent key rotation cannot mix keys.
+	m.rekeyMu.Lock()
+	defer m.rekeyMu.Unlock()
 
 	encVal, err := m.EncryptSecret(value)
 	if err != nil {
@@ -526,8 +636,15 @@ func (m *Manager) SetSecureValue(key, value string) error {
 	defer m.mu.Unlock()
 
 	secrets := make(map[string]string)
-	if data, err := os.ReadFile(m.secretsPath()); err == nil {
-		_ = json.Unmarshal(data, &secrets)
+	data, err := os.ReadFile(m.secretsPath())
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("ошибка чтения vault_secrets.json: %w", err)
+		}
+	} else if len(strings.TrimSpace(string(data))) > 0 {
+		if err := json.Unmarshal(data, &secrets); err != nil {
+			return fmt.Errorf("файл vault_secrets.json поврежден: %w", err)
+		}
 	}
 
 	if value == "" {
@@ -540,11 +657,14 @@ func (m *Manager) SetSecureValue(key, value string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.secretsPath(), out, 0600)
+	if err := writeFileAtomic(m.secretsPath(), out, 0600); err != nil {
+		return err
+	}
+	m.lastActivity = time.Now()
+	return nil
 }
 
 func (m *Manager) GetSecureValue(key string) (string, error) {
-	m.Touch()
 	cleanKey := strings.TrimSpace(key)
 	if cleanKey == "" {
 		return "", nil
@@ -564,35 +684,54 @@ func (m *Manager) GetSecureValue(key string) (string, error) {
 		return "", nil
 	}
 
-	return m.DecryptSecret(rawEnc)
+	val, err := m.DecryptSecret(rawEnc)
+	if err != nil {
+		return "", err
+	}
+	m.Touch()
+	return val, nil
 }
 
-func (m *Manager) reencryptSecureValuesLocked(decryptOld func(string) (string, error), encryptNew func(string) (string, error)) error {
+func (m *Manager) prepareReencryptedSecureValuesLocked(decryptOld func(string) (string, error), encryptNew func(string) (string, error)) ([]byte, []byte, bool, error) {
 	data, err := os.ReadFile(m.secretsPath())
 	if err != nil {
-		return nil
+		if os.IsNotExist(err) {
+			return nil, nil, false, nil
+		}
+		return nil, nil, false, fmt.Errorf("ошибка чтения vault_secrets.json: %w", err)
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return data, data, true, nil
 	}
 
 	var secrets map[string]string
 	if err := json.Unmarshal(data, &secrets); err != nil {
-		return nil
+		return nil, nil, false, fmt.Errorf("файл vault_secrets.json поврежден: %w", err)
 	}
 
+	next := make(map[string]string, len(secrets))
 	for k, v := range secrets {
+		if v == "" {
+			next[k] = ""
+			continue
+		}
 		dec, err := decryptOld(v)
 		if err != nil {
-			continue
+			if strings.HasPrefix(v, "enc:") {
+				return nil, nil, false, fmt.Errorf("не удалось расшифровать ключ %q: %w", k, err)
+			}
+			dec = v
 		}
 		enc, err := encryptNew(dec)
 		if err != nil {
-			return err
+			return nil, nil, false, err
 		}
-		secrets[k] = enc
+		next[k] = enc
 	}
 
-	out, err := json.MarshalIndent(secrets, "", "  ")
+	out, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
-		return err
+		return nil, nil, false, err
 	}
-	return os.WriteFile(m.secretsPath(), out, 0600)
+	return out, data, true, nil
 }

@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"math/big"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -11,6 +13,18 @@ import (
 )
 
 var safeSecretGateRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+
+func stripControlChars(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(s)
+}
+
+func composeYAMLQuote(s string) string {
+	clean := stripControlChars(s)
+	clean = strings.ReplaceAll(clean, "$", "$$")
+	clean = strings.ReplaceAll(clean, `\`, `\\`)
+	clean = strings.ReplaceAll(clean, `"`, `\"`)
+	return `"` + clean + `"`
+}
 
 func sanitizeSecretGate(raw string) string {
 	clean := strings.TrimLeft(strings.TrimSpace(raw), "/")
@@ -22,7 +36,9 @@ func sanitizeSecretGate(raw string) string {
 
 func randomHex(bytes int) string {
 	b := make([]byte, bytes)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		panic(fmt.Sprintf("crypto/rand failed: %v", err))
+	}
 	return hex.EncodeToString(b)
 }
 
@@ -34,9 +50,11 @@ func randInt(max int) int {
 	if max <= 0 {
 		return 0
 	}
-	b := make([]byte, 1)
-	_, _ = rand.Read(b)
-	return int(b[0]) % max
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
+	if err != nil {
+		panic(fmt.Sprintf("crypto/rand failed: %v", err))
+	}
+	return int(n.Int64())
 }
 
 // RandomAdminPassword generates a secure password meeting Remnawave backend requirements:
@@ -113,7 +131,7 @@ PANEL_DOMAIN=%s
 FRONT_END_DOMAIN=%s
 SUB_PUBLIC_DOMAIN=%s
 JWT_AUTH_LIFETIME=168
-`, appSecret, metricsPass, webhookSecret, dbPass, dbPass, domain, domain, subPublicDomain)
+`, stripControlChars(appSecret), stripControlChars(metricsPass), stripControlChars(webhookSecret), stripControlChars(dbPass), url.QueryEscape(stripControlChars(dbPass)), domain, domain, subPublicDomain)
 }
 
 func RenderPanelEnv(panelDomain, subDomain string, subEnabled bool) string {
@@ -162,7 +180,7 @@ PANEL_DOMAIN=%s
 FRONT_END_DOMAIN=%s
 SUB_PUBLIC_DOMAIN=%s
 JWT_AUTH_LIFETIME=168
-`, appSecret, metricsPass, webhookSecret, dbPass, dbPass, domain, domain, subPublicDomain)
+`, stripControlChars(appSecret), stripControlChars(metricsPass), stripControlChars(webhookSecret), stripControlChars(dbPass), url.QueryEscape(stripControlChars(dbPass)), domain, domain, subPublicDomain)
 }
 
 func RenderPanelEnvStandard(panelDomain, subDomain string, subEnabled bool) string {
@@ -423,13 +441,13 @@ func RenderNodeCompose(nodePort int, secretKey string) string {
       - NET_ADMIN
     environment:
       NODE_PORT: "%d"
-      SECRET_KEY: "%s"
+      SECRET_KEY: %s
     logging:
       driver: "json-file"
       options:
         max-size: "20m"
         max-file: "3"
-`, nodePort, secretKey)
+`, nodePort, composeYAMLQuote(secretKey))
 }
 
 // buildNginxGateSnippets constructs Secret Gate, API/sub bypass, and non-looping @camo blocks for Nginx configs.
@@ -1082,7 +1100,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_protocol_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Port 443;
         proxy_send_timeout 60s;
         proxy_read_timeout 60s;
         proxy_intercept_errors on;
@@ -1155,7 +1173,7 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 80;
     listen [::]:80;
-    server_name _;
+    server_name %s;
     location /.well-known/acme-challenge/ {
         root /var/www/html;
     }
@@ -1204,7 +1222,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_protocol_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header X-Forwarded-Port 443;
         proxy_send_timeout 60s;
         proxy_read_timeout 60s;
     }
@@ -1214,11 +1232,10 @@ server {
 server {
     listen unix:/dev/shm/nginx.sock ssl proxy_protocol default_server;
     server_name _;
-    add_header X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex" always;
     ssl_reject_handshake on;
     return 444;
 }
-`, cleanPanel, gateBlock, gateCheck, camoLocation, subBlock, decoyBlock)
+`, cleanPanel, cleanPanel, gateBlock, gateCheck, camoLocation, subBlock, decoyBlock)
 }
 
 func RenderAllInOneStealthCompose(appSecret, dbPass, metricsPass, apiToken, secretKey, xrayCoreType string) string {
@@ -1227,7 +1244,7 @@ func RenderAllInOneStealthCompose(appSecret, dbPass, metricsPass, apiToken, secr
 	}
 	customXrayMount := ""
 	if xrayCoreType == "jolymmiles" {
-		customXrayMount = "      - ./xray-custom:/usr/local/bin/xray\n"
+		customXrayMount = "      - ./xray-custom:/usr/local/bin/xray:ro\n"
 	}
 
 	return fmt.Sprintf(`services:
@@ -1238,10 +1255,10 @@ func RenderAllInOneStealthCompose(appSecret, dbPass, metricsPass, apiToken, secr
     restart: always
     shm_size: 512mb
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=%s
-      - POSTGRES_DB=postgres
-      - TZ=UTC
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: %s
+      POSTGRES_DB: postgres
+      TZ: UTC
     ports:
       - '127.0.0.1:6767:5432'
     volumes:
@@ -1333,10 +1350,15 @@ func RenderAllInOneStealthCompose(appSecret, dbPass, metricsPass, apiToken, secr
       remnawave:
         condition: service_healthy
     environment:
-      - REMNAWAVE_PANEL_URL=http://127.0.0.1:3000
-      - APP_PORT=3010
-      - REMNAWAVE_API_TOKEN=%s
+      REMNAWAVE_PANEL_URL: "http://127.0.0.1:3000"
+      APP_PORT: "3010"
+      REMNAWAVE_API_TOKEN: %s
     network_mode: host
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
 
   remnanode:
     image: remnawave/node:latest
@@ -1347,11 +1369,15 @@ func RenderAllInOneStealthCompose(appSecret, dbPass, metricsPass, apiToken, secr
     cap_add:
       - NET_ADMIN
     environment:
-      - NODE_PORT=2222
-      - SECRET_KEY=%s
+      NODE_PORT: "2222"
+      SECRET_KEY: %s
     volumes:
       - /dev/shm:/dev/shm:rw
-%s
+%s    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
 volumes:
   remnawave-db-data:
     name: remnawave-db-data
@@ -1362,6 +1388,6 @@ networks:
   remnawave-network:
     name: remnawave-network
     driver: bridge
-`, dbPass, apiToken, secretKey, customXrayMount)
+`, composeYAMLQuote(dbPass), composeYAMLQuote(apiToken), composeYAMLQuote(secretKey), customXrayMount)
 }
 

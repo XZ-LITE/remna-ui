@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,16 +28,79 @@ type dohJSONResponse struct {
 	} `json:"Answer"`
 }
 
-// NormalizeDomain strips protocol schemes, ports, and trailing paths.
-func NormalizeDomain(raw string) string {
-	d := strings.ToLower(strings.TrimSpace(raw))
+var validHostnameLabelRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// ValidateDomain validates and normalizes a hostname or IP address for safe use in configs and scripts.
+// Unlike NormalizeDomain, it preserves "www." and returns an error on control/injection characters.
+func ValidateDomain(raw string) (string, error) {
+	d := strings.TrimSpace(raw)
+	if d == "" {
+		return "", fmt.Errorf("домен не может быть пустым")
+	}
+	if strings.ContainsAny(d, "\r\n\x00 \t;{}\"'`\\$()") {
+		return "", fmt.Errorf("недопустимые символы в домене: %q", raw)
+	}
+	d = strings.ToLower(d)
 	d = strings.TrimPrefix(d, "https://")
 	d = strings.TrimPrefix(d, "http://")
-	if idx := strings.Index(d, "/"); idx != -1 {
+	if idx := strings.IndexAny(d, "/?#"); idx != -1 {
 		d = d[:idx]
 	}
-	if idx := strings.Index(d, ":"); idx != -1 {
+	d = strings.TrimSuffix(strings.TrimSpace(d), ".")
+	if strings.HasPrefix(d, "[") && strings.Contains(d, "]") {
+		if h, _, err := net.SplitHostPort(d); err == nil {
+			d = h
+		} else {
+			d = strings.Trim(d, "[]")
+		}
+	} else if ip := net.ParseIP(d); ip == nil {
+		if h, _, err := net.SplitHostPort(d); err == nil {
+			d = h
+		}
+	}
+	d = strings.TrimSpace(d)
+	if d == "" {
+		return "", fmt.Errorf("домен не может быть пустым")
+	}
+	if net.ParseIP(d) != nil {
+		return d, nil
+	}
+	if len(d) > 253 {
+		return "", fmt.Errorf("домен слишком длинный: %q", raw)
+	}
+	labels := strings.Split(d, ".")
+	for _, lbl := range labels {
+		if !validHostnameLabelRe.MatchString(lbl) {
+			return "", fmt.Errorf("некорректное имя домена: %q", raw)
+		}
+	}
+	return d, nil
+}
+
+// NormalizeDomain strips protocol schemes, ports, query/fragment, and trailing paths safely.
+// Returns "" if the input contains unsafe/control characters.
+func NormalizeDomain(raw string) string {
+	d := strings.TrimSpace(raw)
+	if d == "" || strings.ContainsAny(d, "\r\n\x00 \t;{}\"'`\\$()") {
+		return ""
+	}
+	d = strings.ToLower(d)
+	d = strings.TrimPrefix(d, "https://")
+	d = strings.TrimPrefix(d, "http://")
+	if idx := strings.IndexAny(d, "/?#"); idx != -1 {
 		d = d[:idx]
+	}
+	d = strings.TrimSuffix(strings.TrimSpace(d), ".")
+	if strings.HasPrefix(d, "[") && strings.Contains(d, "]") {
+		if h, _, err := net.SplitHostPort(d); err == nil {
+			d = h
+		} else {
+			d = strings.Trim(d, "[]")
+		}
+	} else if net.ParseIP(d) == nil {
+		if h, _, err := net.SplitHostPort(d); err == nil {
+			d = h
+		}
 	}
 	d = strings.TrimPrefix(d, "www.")
 	return strings.TrimSpace(d)
@@ -139,13 +203,13 @@ func checkDNSWithDeps(domain string, sysLookup, dohLookup ipLookupFunc, udpLooku
 			}
 		}
 
-		// CDN / anycast rotation in the same /16 or multiple public pools: warn mildly or report both.
+		// CDN / anycast rotation in the same /16 or multiple public pools: report mismatch without false-positive spoofing alert.
 		return types.DNSResult{
 			Resolved: true,
 			IP:       sysIP,
 			DoHIP:    dohIP,
-			Spoofed:  true,
-			Message:  fmt.Sprintf("Расхождение DNS: системный резолвер %s, DoH %s (проверьте кэш или фильтрацию DNS)", sysIP, dohIP),
+			Spoofed:  false,
+			Message:  fmt.Sprintf("Расхождение DNS: системный резолвер %s, DoH %s (возможна балансировка CDN или устаревший кэш)", sysIP, dohIP),
 		}
 	}
 

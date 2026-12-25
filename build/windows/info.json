@@ -1,12 +1,12 @@
 {
 	"fixed": {
-		"file_version": "1.1.3.0",
-		"product_version": "1.1.3.0"
+		"file_version": "1.1.4.0",
+		"product_version": "1.1.4.0"
 	},
 	"info": {
 		"0409": {
-			"ProductVersion": "1.1.3",
-			"FileVersion": "1.1.3",
+			"ProductVersion": "1.1.4",
+			"FileVersion": "1.1.4",
 			"CompanyName": "XZ-LITE",
 			"FileDescription": "Remnawave Deployment & Manager Suite",
 			"LegalCopyright": "Copyright (c) 2026 XZ-LITE",

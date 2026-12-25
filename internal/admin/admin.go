@@ -4,8 +4,10 @@ package admin
 
 import (
 
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
-
+	"encoding/hex"
 	"encoding/json"
 
 	"fmt"
@@ -114,17 +116,64 @@ func getStorePath() string {
 
 var storeMu sync.Mutex
 
-func loadServersUnlocked() []types.SavedServer {
+func writeStoreAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-store-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func loadServersStrictUnlocked() ([]types.SavedServer, error) {
 	path := getStorePath()
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return []types.SavedServer{}
+		if os.IsNotExist(err) {
+			return []types.SavedServer{}, nil
+		}
+		return nil, fmt.Errorf("ошибка чтения списка серверов: %w", err)
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return []types.SavedServer{}, nil
 	}
 	var servers []types.SavedServer
 	if err := json.Unmarshal(data, &servers); err != nil {
-		return []types.SavedServer{}
+		return nil, fmt.Errorf("файл servers.json поврежден (перезапись заблокирована для защиты данных): %w", err)
 	}
+	return decryptServersList(servers), nil
+}
 
+func decryptServersList(servers []types.SavedServer) []types.SavedServer {
 	vMgr := vault.GetManager()
 	status := vMgr.GetStatus()
 	isLocked := status.Enabled && !status.Unlocked
@@ -163,6 +212,14 @@ func loadServersUnlocked() []types.SavedServer {
 				servers[i].NodeSecret = dec
 			}
 		}
+	}
+	return servers
+}
+
+func loadServersUnlocked() []types.SavedServer {
+	servers, err := loadServersStrictUnlocked()
+	if err != nil {
+		return []types.SavedServer{}
 	}
 	return servers
 }
@@ -213,10 +270,15 @@ func SaveServer(server types.SavedServer) error {
 	storeMu.Lock()
 	defer storeMu.Unlock()
 
-	servers := loadServersUnlocked()
+	servers, err := loadServersStrictUnlocked()
+	if err != nil {
+		return err
+	}
 	updated := false
 	if server.ID == "" {
-		server.ID = fmt.Sprintf("srv-%d", time.Now().Unix())
+		rb := make([]byte, 4)
+		_, _ = rand.Read(rb)
+		server.ID = fmt.Sprintf("srv-%d-%s", time.Now().Unix(), hex.EncodeToString(rb))
 	}
 	server.LastSeen = time.Now().Format("02.01.2006 15:04")
 
@@ -259,7 +321,7 @@ func SaveServer(server types.SavedServer) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(getStorePath(), data, 0600)
+	return writeStoreAtomic(getStorePath(), data, 0600)
 }
 
 func DeleteServer(id string) error {
@@ -293,7 +355,7 @@ func DeleteServer(id string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(getStorePath(), data, 0600)
+	return writeStoreAtomic(getStorePath(), data, 0600)
 }
 
 // ReencryptServers re-encrypts all sensitive fields in servers.json during master password change or toggle
@@ -488,7 +550,7 @@ func getSSHClient(server types.SavedServer) (*ssh.Client, error) {
 	cfg := &ssh.ClientConfig{
 		User:            user,
 		Auth:            authMethods,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: HostKeyCallback(),
 		Timeout:         GetSSHTimeout(),
 	}
 
@@ -570,7 +632,12 @@ func getSSHKey(server types.SavedServer) string {
 	if user == "" {
 		user = "root"
 	}
-	return fmt.Sprintf("%s:%d:%s", server.Host, port, user)
+	h := sha256.New()
+	h.Write([]byte(server.Password))
+	h.Write([]byte{0})
+	h.Write([]byte(server.SSHKey))
+	credHash := hex.EncodeToString(h.Sum(nil))[:16]
+	return fmt.Sprintf("%s:%d:%s:%s", server.Host, port, user, credHash)
 }
 
 const (
@@ -1470,21 +1537,34 @@ func AttachNodeSecret(server types.SavedServer, secretKey string) types.CommandR
 
 
 	cmd := fmt.Sprintf(`
+set -e
 COMPOSE_CONTENT=$(echo '%s' | base64 -d)
 if [ -f /opt/remnawave/docker-compose.yml ] && grep -q 'remnanode:' /opt/remnawave/docker-compose.yml; then
   echo "Обнаружен единый all-in-one стек (/opt/remnawave)..."
-  EXTRACTED_KEY=$(echo "$COMPOSE_CONTENT" | grep -oE 'SECRET_KEY=.*|SECRET_KEY:.*' | head -n1 | cut -d= -f2- | cut -d: -f2- | tr -d '"'\'' \r\n' || true)
+  EXTRACTED_KEY=$(echo "$COMPOSE_CONTENT" | grep -oE 'SECRET_KEY=.*|SECRET_KEY:.*' | head -n1 | sed -E 's/^SECRET_KEY[=:]\s*//' | tr -d '"'\'' \r\n' || true)
   if [ -n "$EXTRACTED_KEY" ]; then
-    sed -i "s|^SECRET_KEY=.*|SECRET_KEY=${EXTRACTED_KEY}|g" /opt/remnawave/.env 2>/dev/null || true
-    sed -i "s|SECRET_KEY=.*|SECRET_KEY=${EXTRACTED_KEY}|g" /opt/remnawave/docker-compose.yml 2>/dev/null || true
-    sed -i "s|SECRET_KEY:.*|SECRET_KEY: \"${EXTRACTED_KEY}\"|g" /opt/remnawave/docker-compose.yml 2>/dev/null || true
+    export EXTRACTED_KEY
+    for f in /opt/remnawave/.env /opt/remnawave/docker-compose.yml; do
+      [ -f "$f" ] || continue
+      if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import os,re,sys; p=sys.argv[1]; k=os.environ["EXTRACTED_KEY"]; s=open(p).read(); s=re.sub(r"(?m)^(SECRET_KEY=).*$", lambda m: m.group(1)+k, s); s=re.sub(r"(?m)^(\s*SECRET_KEY:\s*).*$", lambda m: m.group(1)+"\""+k+"\"", s); open(p,"w").write(s)' "$f"
+      else
+        ESC_KEY=$(printf '%%s' "$EXTRACTED_KEY" | sed -e 's/[&|\\]/\\&/g')
+        sed -i "s|^SECRET_KEY=.*|SECRET_KEY=${ESC_KEY}|g" "$f" 2>/dev/null || true
+        sed -i "s|SECRET_KEY:.*|SECRET_KEY: \"${ESC_KEY}\"|g" "$f" 2>/dev/null || true
+      fi
+    done
   fi
   cd /opt/remnawave && docker compose up -d remnanode
   docker ps --filter "name=remnanode"
 else
   mkdir -p /opt/remnawave/node
+  chmod 700 /opt/remnawave/node
   echo "$COMPOSE_CONTENT" > /opt/remnawave/node/docker-compose.yml
-  command -v ufw >/dev/null 2>&1 && ufw allow 2222/tcp >/dev/null 2>&1 || true
+  chmod 600 /opt/remnawave/node/docker-compose.yml
+  if command -v ufw >/dev/null 2>&1 && ! iptables -L REMNA_INPUT -n >/dev/null 2>&1 && ! iptables -L REMNA_DOCKER -n >/dev/null 2>&1; then
+    ufw allow 2222/tcp >/dev/null 2>&1 || true
+  fi
   cd /opt/remnawave/node && docker compose down 2>/dev/null || true
   cd /opt/remnawave/node && docker compose up -d
   sleep 2
@@ -1864,20 +1944,27 @@ for env_f in "${COMPOSE_DIR}/.env" /opt/remnawave/.env /opt/remnawave/panel/.env
   fi
 done
 
-# 1. Truncate user/admin tables and tokens across Remnawave v1/v2/v3 schemas
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'remnawave-db'; then
-  docker exec -u postgres remnawave-db psql -U "$DB_USER" -d "$DB_NAME" -c 'TRUNCATE TABLE admin CASCADE;' 2>/dev/null || \
-  docker exec -u postgres remnawave-db psql -U "$DB_USER" -d "$DB_NAME" -c 'TRUNCATE TABLE "User" CASCADE;' 2>/dev/null || \
-  docker exec -u postgres remnawave-db psql -U "$DB_USER" -d "$DB_NAME" -c 'TRUNCATE TABLE "Admin" CASCADE;' 2>/dev/null || \
-  docker exec -u postgres remnawave-db psql -U "$DB_USER" -d "$DB_NAME" -c 'TRUNCATE TABLE users CASCADE;' 2>/dev/null || \
-  docker exec -u postgres remnawave-db psql -U "$DB_USER" -d postgres -c 'TRUNCATE TABLE admin CASCADE;' 2>/dev/null || true
+# 1. Safely reset ONLY explicit admin tables (never blindly truncate VPN subscriber "User" / users tables!)
+RESET_DONE=0
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^remnawave-db$'; then
+  if docker exec -u postgres remnawave-db psql -U "$DB_USER" -d "$DB_NAME" -c 'SELECT 1 FROM admin LIMIT 1;' >/dev/null 2>&1; then
+    docker exec -u postgres remnawave-db psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -c 'TRUNCATE TABLE admin CASCADE;' >/dev/null && RESET_DONE=1
+  elif docker exec -u postgres remnawave-db psql -U "$DB_USER" -d "$DB_NAME" -c 'SELECT 1 FROM "Admin" LIMIT 1;' >/dev/null 2>&1; then
+    docker exec -u postgres remnawave-db psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -c 'TRUNCATE TABLE "Admin" CASCADE;' >/dev/null && RESET_DONE=1
+  fi
 
   docker exec -u postgres remnawave-db psql -U "$DB_USER" -d "$DB_NAME" -c 'TRUNCATE TABLE "RefreshToken" CASCADE;' 2>/dev/null || true
   docker exec -u postgres remnawave-db psql -U "$DB_USER" -d "$DB_NAME" -c 'TRUNCATE TABLE "Session" CASCADE;' 2>/dev/null || true
 fi
 
 # 2. Try CLI reset command inside remnawave container if present
-docker exec remnawave sh -c 'cli reset-admin || remnawave reset-admin' 2>/dev/null || true
+if docker exec remnawave sh -c 'cli reset-admin || remnawave reset-admin' 2>/dev/null; then
+  RESET_DONE=1
+fi
+if [ "$RESET_DONE" -eq 0 ]; then
+  echo "ОШИБКА: не найдена безопасная таблица администратора (admin/Admin) или команда CLI reset-admin. Таблицы VPN-пользователей не затронуты." >&2
+  exit 1
+fi
 
 # 3. Wipe stale tokens & credentials
 rm -f /opt/remnawave/token /opt/remnawave/panel/token /opt/remnawave/credentials.txt /opt/remnawave/panel/credentials.txt 2>/dev/null || true
@@ -2404,16 +2491,42 @@ if [ "$DO_SAFETY" = "yes" ]; then
         break
       fi
     done
-    docker exec -i -u postgres -e PGPASSWORD="$CURR_PASS" remnawave-db pg_dump -U "$CURR_USER" -d "$CURR_DB" --clean --if-exists --no-owner --no-privileges -F c -Z 9 > "$SAFETY_DIR/remnawave.dump" 2>/dev/null || true
+    if ! docker exec -i -u postgres -e PGPASSWORD="$CURR_PASS" remnawave-db pg_dump -U "$CURR_USER" -d "$CURR_DB" --clean --if-exists --no-owner --no-privileges -F c -Z 9 > "$SAFETY_DIR/remnawave.dump"; then
+      echo "ОШИБКА: не удалось создать страховочный дамп БД перед восстановлением." >&2
+      rm -rf "$SAFETY_DIR"
+      exit 1
+    fi
   fi
 
-  tar -czf "/opt/remnawave/backups/$SAFETY_NAME" -C "$SAFETY_DIR" . 2>/dev/null || true
+  chmod 600 "$SAFETY_DIR"/* 2>/dev/null || true
+  if ! tar -czf "/opt/remnawave/backups/$SAFETY_NAME" -C "$SAFETY_DIR" .; then
+    echo "ОШИБКА: не удалось упаковать страховочный бэкап перед восстановлением." >&2
+    rm -rf "$SAFETY_DIR"
+    exit 1
+  fi
+  chmod 600 "/opt/remnawave/backups/$SAFETY_NAME" 2>/dev/null || true
   rm -rf "$SAFETY_DIR"
   echo "SAFETY_BACKUP:$SAFETY_NAME"
 fi
 
 TEMP_DIR=$(mktemp -d)
+chmod 700 "$TEMP_DIR"
+trap 'rm -rf "$TEMP_DIR"' EXIT
+
+# Validate archive integrity BEFORE modifying any live config files or dropping the database!
+if ! tar -tzf "$RESTORE_FILE" >/dev/null 2>&1; then
+  echo "ОШИБКА: архив бэкапа поврежден или имеет неверный формат." >&2
+  exit 1
+fi
 tar -xzf "$RESTORE_FILE" -C "$TEMP_DIR"
+if [ "$SCOPE" = "all" ] || [ "$SCOPE" = "db_only" ]; then
+  if [ -f "$TEMP_DIR/remnawave.dump" ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^remnawave-db$'; then
+    if ! docker exec -i remnawave-db pg_restore -l < "$TEMP_DIR/remnawave.dump" >/dev/null 2>&1; then
+      echo "ОШИБКА: дамп базы данных внутри бэкапа поврежден (pg_restore -l failed)." >&2
+      exit 1
+    fi
+  fi
+fi
 
 # 2. Restore Configuration Files & Uploads (if scope is 'all' or 'configs_only')
 if [ "$SCOPE" = "all" ] || [ "$SCOPE" = "configs_only" ]; then
@@ -2929,13 +3042,15 @@ for c in $(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E '^remnawave|
   docker rm -f "$c" 2>/dev/null || true
 done
 
-echo "==> Остановка системных демонов веб-сервера..."
-systemctl stop nginx 2>/dev/null || true
-systemctl disable nginx 2>/dev/null || true
-
-echo "==> Очистка каталогов и сокетов..."
-rm -rf /opt/remnawave /opt/remnawave-relay /var/www/decoy /var/www/html /dev/shm/nginx.sock 2>/dev/null || true
-rm -f /etc/nginx/sites-enabled/decoy /etc/nginx/sites-available/decoy /etc/nginx/sites-enabled/decoy.conf /etc/nginx/sites-available/decoy.conf 2>/dev/null || true
+echo "==> Очистка каталогов и сокетов Remnawave..."
+# Never delete /var/www/html or stop/disable system nginx unconditionally — other sites may live there.
+rm -rf /opt/remnawave /opt/remnawave-relay /var/www/decoy /dev/shm/nginx.sock 2>/dev/null || true
+if [ -f /etc/nginx/sites-enabled/decoy ] || [ -f /etc/nginx/sites-available/decoy ] || [ -f /etc/nginx/sites-enabled/decoy.conf ] || [ -f /etc/nginx/sites-available/decoy.conf ]; then
+  rm -f /etc/nginx/sites-enabled/decoy /etc/nginx/sites-available/decoy /etc/nginx/sites-enabled/decoy.conf /etc/nginx/sites-available/decoy.conf 2>/dev/null || true
+  if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx >/dev/null 2>&1 || true
+  fi
+fi
 
 echo "==> Очистка WARP (если устанавливался)..."
 systemctl stop wg-quick@warp warp-native-killswitch.service 2>/dev/null || true

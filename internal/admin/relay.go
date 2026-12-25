@@ -71,20 +71,39 @@ if [ "%s" = "realm" ] && grep -q 'haproxy.cfg' /opt/remnawave-relay/docker-compo
   echo "На сервере развернут HAProxy, а не Realm — проверьте режим моста в карточке сервера"
   exit 1
 fi
-echo %q | base64 -d > /opt/remnawave-relay/%s
+CFG_PATH="/opt/remnawave-relay/%s"
+BAK_PATH="${CFG_PATH}.bak"
+HAS_BAK=0
+if [ -f "$CFG_PATH" ]; then
+  cp -f "$CFG_PATH" "$BAK_PATH"
+  HAS_BAK=1
+fi
+rollback_relay() {
+  if [ "$HAS_BAK" = "1" ] && [ -f "$BAK_PATH" ]; then
+    mv -f "$BAK_PATH" "$CFG_PATH"
+    cd /opt/remnawave-relay && docker compose up -d --force-recreate >/dev/null 2>&1 || true
+  fi
+}
+echo %q | base64 -d > "${CFG_PATH}.new"
+mv -f "${CFG_PATH}.new" "$CFG_PATH"
+cd /opt/remnawave-relay
+if ! docker compose up -d --force-recreate; then
+  rollback_relay
+  exit 1
+fi
+sleep 2
+if ! docker ps --filter "name=remnawave-relay" --filter "status=running" --format '{{.Names}}' | grep -q '^remnawave-relay$'; then
+  docker logs --tail 25 remnawave-relay || true
+  rollback_relay
+  exit 1
+fi
+rm -f "$BAK_PATH"
 if command -v ufw >/dev/null 2>&1; then
   ufw allow %d/tcp >/dev/null 2>&1 || true
   %s
 fi
-cd /opt/remnawave-relay
-docker compose up -d --force-recreate
-sleep 1
-if ! docker ps --filter "name=remnawave-relay" --filter "status=running" --format '{{.Names}}' | grep -q '^remnawave-relay$'; then
-  docker logs --tail 25 remnawave-relay || true
-  exit 1
-fi
 echo "OK"
-`, mode, mode, cfgB64, fileName, lPort, udpRule)
+`, mode, mode, fileName, cfgB64, lPort, udpRule)
 
 	out, err := session.CombinedOutput(cmd)
 	if err != nil {

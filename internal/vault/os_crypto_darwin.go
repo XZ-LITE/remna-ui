@@ -5,6 +5,7 @@ package vault
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -49,24 +50,36 @@ func getOrCreateKeychainKey() ([]byte, bool) {
 		return nil, false
 	}
 
-	ctxFind, cancelFind := context.WithTimeout(context.Background(), 2*time.Second)
+	ctxFind, cancelFind := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelFind()
-	if out, err := exec.CommandContext(ctxFind, "/usr/bin/security", "find-generic-password", "-s", keychainService, "-a", keychainAccount, "-w").Output(); err == nil {
+	out, err := exec.CommandContext(ctxFind, "/usr/bin/security", "find-generic-password", "-s", keychainService, "-a", keychainAccount, "-w").Output()
+	if err == nil {
 		keyHex := strings.TrimSpace(string(out))
 		if raw, decErr := hex.DecodeString(keyHex); decErr == nil && len(raw) == 32 {
 			return raw, true
 		}
+		// Item exists but payload is unexpected — never overwrite it.
+		return nil, false
 	}
 
-	// Generate fresh 256-bit key and store in macOS Keychain
+	// Only create a brand-new key when macOS Keychain explicitly reports errSecItemNotFound (exit status 44).
+	// On timeouts, denied prompts, or locked keychain errors, fail safely without overwriting the existing key.
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 44 {
+		return nil, false
+	}
+
+	// Generate fresh 256-bit key and store via security -i stdin so the raw key is not exposed in process argv.
 	newKey, err := generateRandomAESKey()
 	if err != nil {
 		return nil, false
 	}
 	keyHex := hex.EncodeToString(newKey)
-	ctxAdd, cancelAdd := context.WithTimeout(context.Background(), 2*time.Second)
+	ctxAdd, cancelAdd := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelAdd()
-	if err := exec.CommandContext(ctxAdd, "/usr/bin/security", "add-generic-password", "-U", "-s", keychainService, "-a", keychainAccount, "-w", keyHex).Run(); err != nil {
+	cmd := exec.CommandContext(ctxAdd, "/usr/bin/security", "-i")
+	cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -s %q -a %q -w %q\n", keychainService, keychainAccount, keyHex))
+	if err := cmd.Run(); err != nil {
 		crypto.Memclr(newKey)
 		return nil, false
 	}

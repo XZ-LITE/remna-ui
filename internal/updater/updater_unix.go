@@ -82,8 +82,28 @@ func applyLinuxTarGzUpdate(downloadedPath, exePath string, emit func(types.Updat
 	defer gz.Close()
 
 	tr := tar.NewReader(gz)
-	stagedBin := exePath + ".new"
+	tmpFile, err := os.CreateTemp(filepath.Dir(exePath), ".remna-new-*")
+	if err != nil {
+		return "", err
+	}
+	stagedBin := tmpFile.Name()
+	_ = tmpFile.Close()
+	cleanupStaged := true
+	defer func() {
+		if cleanupStaged {
+			_ = os.Remove(stagedBin)
+		}
+	}()
+
 	extracted := false
+	expectedName := filepath.Base(exePath)
+	isCandidateBinary := func(base string) bool {
+		l := strings.ToLower(base)
+		if strings.HasSuffix(l, ".txt") || strings.HasSuffix(l, ".md") || strings.HasSuffix(l, ".desktop") || strings.HasSuffix(l, ".json") || strings.HasSuffix(l, ".sha256") {
+			return false
+		}
+		return base == expectedName || base == "remna-ui-linux-amd64" || base == "remna-ui-linux-arm64" || base == "remna-ui"
+	}
 
 	for {
 		hdr, err := tr.Next()
@@ -97,28 +117,34 @@ func applyLinuxTarGzUpdate(downloadedPath, exePath string, emit func(types.Updat
 			continue
 		}
 		base := filepath.Base(hdr.Name)
-		if strings.Contains(base, "remna") || !extracted {
-			out, err := os.OpenFile(stagedBin, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
-			if err != nil {
-				return "", err
-			}
-			_, copyErr := io.Copy(out, io.LimitReader(tr, maxDownloadBytes))
-			_ = out.Close()
-			if copyErr != nil {
-				_ = os.Remove(stagedBin)
-				return "", copyErr
-			}
-			extracted = true
-			if strings.Contains(base, "remna") {
-				break
-			}
+		if !isCandidateBinary(base) && !(strings.Contains(strings.ToLower(base), "remna") && hdr.Mode&0111 != 0) {
+			continue
 		}
+		out, err := os.OpenFile(stagedBin, os.O_WRONLY|os.O_TRUNC, 0755)
+		if err != nil {
+			return "", err
+		}
+		n, copyErr := io.Copy(out, io.LimitReader(tr, maxDownloadBytes+1))
+		closeErr := out.Close()
+		if copyErr != nil {
+			return "", copyErr
+		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		if n > maxDownloadBytes {
+			return "", fmt.Errorf("файл обновления в архиве превышает максимально допустимый размер")
+		}
+		extracted = true
+		break
 	}
 
 	if !extracted {
 		return "", fmt.Errorf("в архиве не найден исполняемый файл")
 	}
-	_ = os.Chmod(stagedBin, 0755)
+	if err := os.Chmod(stagedBin, 0755); err != nil {
+		return "", err
+	}
 
 	if emit != nil {
 		emit(types.UpdateProgressEvent{
@@ -128,17 +154,10 @@ func applyLinuxTarGzUpdate(downloadedPath, exePath string, emit func(types.Updat
 		})
 	}
 
-	backupPath := exePath + ".old"
-	_ = os.Remove(backupPath)
-	if err := os.Rename(exePath, backupPath); err != nil {
-		_ = os.Remove(stagedBin)
-		return "", err
-	}
 	if err := os.Rename(stagedBin, exePath); err != nil {
-		_ = os.Rename(backupPath, exePath)
-		_ = os.Remove(stagedBin)
 		return "", err
 	}
+	cleanupStaged = false
 	return exePath, nil
 }
 

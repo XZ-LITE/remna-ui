@@ -20,7 +20,7 @@ import (
 )
 
 // CurrentVersion defines the single canonical version compiled into Remnawave UI.
-const CurrentVersion = "1.1.3"
+const CurrentVersion = "1.1.4"
 
 const (
 	defaultRepo         = "XZ-LITE/remna-ui"
@@ -74,20 +74,24 @@ func GetPlatformLabel() string {
 	}
 }
 
-// IsTrustedDownloadURL verifies that an update download URL points strictly to HTTPS on official GitHub hosts.
+// IsTrustedDownloadURL verifies that an update download URL points strictly to HTTPS on official GitHub hosts
+// and, for github.com direct links, strictly to the official repository release path.
 func IsTrustedDownloadURL(rawURL string) bool {
-	if allowUntrustedTest && strings.HasPrefix(strings.TrimSpace(rawURL), "http://127.0.0.1") {
+	trimmed := strings.TrimSpace(rawURL)
+	if allowUntrustedTest && (strings.HasPrefix(trimmed, "http://127.0.0.1:") || strings.HasPrefix(trimmed, "http://127.0.0.1/")) {
 		return true
 	}
-	u, err := url.Parse(strings.TrimSpace(rawURL))
+	u, err := url.Parse(trimmed)
 	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
 	switch host {
-	case "github.com",
-		"api.github.com",
-		"objects.githubusercontent.com",
+	case "github.com":
+		return strings.HasPrefix(u.Path, "/"+defaultRepo+"/releases/download/")
+	case "api.github.com":
+		return strings.HasPrefix(u.Path, "/repos/"+defaultRepo+"/releases/assets/")
+	case "objects.githubusercontent.com",
 		"release-assets.githubusercontent.com",
 		"github-releases.githubusercontent.com":
 		return true
@@ -166,6 +170,18 @@ func SelectReleaseAsset(assets []GitHubAsset, goos, goarch string) (GitHubAsset,
 	return GitHubAsset{}, false
 }
 
+func isValidRepoSegment(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func normalizeRepo(repo string) string {
 	clean := strings.TrimSpace(repo)
 	if clean == "" {
@@ -175,7 +191,7 @@ func normalizeRepo(repo string) string {
 	clean = strings.TrimPrefix(clean, "http://github.com/")
 	clean = strings.Trim(clean, "/")
 	parts := strings.Split(clean, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	if len(parts) != 2 || !isValidRepoSegment(parts[0]) || !isValidRepoSegment(parts[1]) {
 		return defaultRepo
 	}
 	return clean
@@ -236,7 +252,7 @@ func Check(repo string) types.AppUpdateInfo {
 	}
 
 	var gh githubReleaseResponse
-	if err := json.NewDecoder(resp.Body).Decode(&gh); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&gh); err != nil {
 		info.Error = "Ошибка парсинга ответа от GitHub Releases API"
 		return info
 	}
@@ -272,6 +288,9 @@ func checkViaRedirectFallback(webBase, repo string) (types.AppUpdateInfo, bool) 
 		return types.AppUpdateInfo{}, false
 	}
 	tag := strings.TrimSpace(loc[idx+len("/tag/"):])
+	if qIdx := strings.IndexAny(tag, "?#/"); qIdx != -1 {
+		tag = tag[:qIdx]
+	}
 	if tag == "" {
 		return types.AppUpdateInfo{}, false
 	}
@@ -295,7 +314,8 @@ func checkViaRedirectFallback(webBase, repo string) (types.AppUpdateInfo, bool) 
 func buildUpdateInfoFromRelease(gh githubReleaseResponse, goos, goarch string) types.AppUpdateInfo {
 	asset, ok := SelectReleaseAsset(gh.Assets, goos, goarch)
 	hasUpdate := IsVersionNewer(gh.TagName, CurrentVersion)
-	canSelfUpdate := ok && IsTrustedDownloadURL(asset.BrowserDownloadURL)
+	sha256Hex := ExtractSHA256(asset.Digest)
+	canSelfUpdate := ok && sha256Hex != "" && IsTrustedDownloadURL(asset.BrowserDownloadURL)
 
 	return types.AppUpdateInfo{
 		CurrentVersion: CurrentVersion,

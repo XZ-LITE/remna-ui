@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -50,7 +51,9 @@ func CreateRelayHostInPanel(
 
 func randomShortHex(nBytes int) string {
 	b := make([]byte, nBytes)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		panic(fmt.Sprintf("crypto/rand failed: %v", err))
+	}
 	return hex.EncodeToString(b)
 }
 
@@ -64,10 +67,17 @@ func doPanelJSON(client *http.Client, method, urlStr, token string, payload any)
 		}
 	}
 
+	// Only automatically retry idempotent methods; retrying POST/PATCH risks duplicate squads/users/profiles.
+	upperMethod := strings.ToUpper(strings.TrimSpace(method))
+	canRetry := upperMethod == http.MethodGet || upperMethod == http.MethodHead || upperMethod == http.MethodOptions
+
 	var lastStatus int
 	var lastData []byte
 	var lastErr error
-	backoffs := []time.Duration{0, 800 * time.Millisecond, 1500 * time.Millisecond, 2500 * time.Millisecond}
+	backoffs := []time.Duration{0}
+	if canRetry {
+		backoffs = []time.Duration{0, 800 * time.Millisecond, 1500 * time.Millisecond, 2500 * time.Millisecond}
+	}
 
 	for attempt, wait := range backoffs {
 		if wait > 0 {
@@ -94,7 +104,7 @@ func doPanelJSON(client *http.Client, method, urlStr, token string, payload any)
 			}
 			return 0, nil, lastErr
 		}
-		data, readErr := io.ReadAll(resp.Body)
+		data, readErr := readBoundedBody(resp.Body)
 		resp.Body.Close()
 		lastStatus = resp.StatusCode
 		lastData = data
@@ -157,7 +167,7 @@ func SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBrid
 	bridgeTag := fmt.Sprintf("bridge-in-%d-%s", bridgePort, suffix)
 
 	// Step 1: Fetch foreign Exit ConfigProfile and append Bridge Inbound cleanly
-	status, profRaw, err := doPanelJSON(client, "GET", targetURL+"/api/config-profiles/"+exitProfUUID, cleanToken, nil)
+	status, profRaw, err := doPanelJSON(client, "GET", targetURL+"/api/config-profiles/"+url.PathEscape(exitProfUUID), cleanToken, nil)
 	if err != nil || status >= 400 {
 		return types.SetupSplitBridgeResponse{
 			Success: false,
@@ -174,6 +184,7 @@ func SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBrid
 	existingBridgeTag := ""
 	bridgePubKey := ""
 	bridgeSNI := "www.microsoft.com"
+	bridgeShortID := ""
 	needsPatch := true
 
 	if existingInb, ok := cfgObj["inbounds"].([]any); ok {
@@ -189,6 +200,16 @@ func SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBrid
 								if pub, errDer := deriveX25519PublicKey(pk); errDer == nil {
 									existingBridgeTag = tag
 									bridgePubKey = pub
+									if sns, ok := rs["serverNames"].([]any); ok && len(sns) > 0 {
+										if sn, ok := sns[0].(string); ok && strings.TrimSpace(sn) != "" {
+											bridgeSNI = strings.TrimSpace(sn)
+										}
+									}
+									if sids, ok := rs["shortIds"].([]any); ok && len(sids) > 0 {
+										if sid, ok := sids[0].(string); ok {
+											bridgeShortID = strings.TrimSpace(sid)
+										}
+									}
 									needsPatch = false
 									inbounds = append(inbounds, item)
 									continue
@@ -281,7 +302,7 @@ func SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBrid
 	}
 	if bridgeInboundUUID == "" {
 		// Re-fetch profile inbounds if PATCH response omitted them
-		_, reRaw, _ := doPanelJSON(client, "GET", targetURL+"/api/config-profiles/"+exitProfUUID, cleanToken, nil)
+		_, reRaw, _ := doPanelJSON(client, "GET", targetURL+"/api/config-profiles/"+url.PathEscape(exitProfUUID), cleanToken, nil)
 		reMap := unwrapResponseMap(reRaw)
 		if ibs, ok := reMap["inbounds"].([]any); ok {
 			for _, item := range ibs {
@@ -299,78 +320,102 @@ func SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBrid
 	}
 
 	// Step 1b: Activate Bridge Inbound on the Exit Node(s) bound to exitProfUUID so Xray opens bridgePort immediately
-	_, nodesRaw, errNodes := doPanelJSON(client, "GET", targetURL+"/api/nodes", cleanToken, nil)
-	if errNodes == nil {
-		var rawNodes []map[string]any
-		var wrapper map[string]any
-		if json.Unmarshal(nodesRaw, &wrapper) == nil {
-			if list, ok := wrapper["response"].([]any); ok {
+	nStatus, nodesRaw, errNodes := doPanelJSON(client, "GET", targetURL+"/api/nodes", cleanToken, nil)
+	if errNodes != nil || nStatus >= 400 {
+		return types.SetupSplitBridgeResponse{
+			Success: false,
+			Error:   fmt.Sprintf("не удалось получить список нод для активации Bridge Inbound: HTTP %d (%v)", nStatus, errNodes),
+		}
+	}
+	var rawNodes []map[string]any
+	var wrapper map[string]any
+	if json.Unmarshal(nodesRaw, &wrapper) == nil {
+		if list, ok := wrapper["response"].([]any); ok {
+			for _, item := range list {
+				if m, ok := item.(map[string]any); ok {
+					rawNodes = append(rawNodes, m)
+				}
+			}
+		} else if respMap, ok := wrapper["response"].(map[string]any); ok {
+			if list, ok := respMap["nodes"].([]any); ok {
 				for _, item := range list {
 					if m, ok := item.(map[string]any); ok {
 						rawNodes = append(rawNodes, m)
 					}
 				}
-			} else if respMap, ok := wrapper["response"].(map[string]any); ok {
-				if list, ok := respMap["nodes"].([]any); ok {
-					for _, item := range list {
-						if m, ok := item.(map[string]any); ok {
-							rawNodes = append(rawNodes, m)
-						}
-					}
-				}
 			}
 		}
-		for _, nm := range rawNodes {
-			cp, _ := nm["configProfile"].(map[string]any)
-			if cp == nil {
-				continue
-			}
-			activeProf, _ := cp["activeConfigProfileUuid"].(string)
-			if activeProf != exitProfUUID {
-				continue
-			}
-			nodeUUID, _ := nm["uuid"].(string)
-			if nodeUUID == "" {
-				continue
-			}
-			var activeInbUUIDs []string
-			alreadyEnabled := false
-			if aInbs, ok := cp["activeInbounds"].([]any); ok {
-				for _, ai := range aInbs {
-					if aim, ok := ai.(map[string]any); ok {
-						if u, _ := aim["uuid"].(string); u != "" {
-							activeInbUUIDs = append(activeInbUUIDs, u)
-							if u == bridgeInboundUUID {
-								alreadyEnabled = true
-							}
-						}
-					} else if s, ok := ai.(string); ok && s != "" {
-						activeInbUUIDs = append(activeInbUUIDs, s)
-						if s == bridgeInboundUUID {
+	}
+	exitAddrTarget := strings.Trim(strings.TrimSpace(req.ExitNodeAddress), "[]")
+	patchedAny := false
+	for _, nm := range rawNodes {
+		cp, _ := nm["configProfile"].(map[string]any)
+		if cp == nil {
+			continue
+		}
+		activeProf, _ := cp["activeConfigProfileUuid"].(string)
+		if activeProf != exitProfUUID {
+			continue
+		}
+		nodeAddr, _ := nm["address"].(string)
+		nodeAddrClean := strings.Trim(strings.TrimSpace(nodeAddr), "[]")
+		if exitAddrTarget != "" && nodeAddrClean != "" && !strings.EqualFold(nodeAddrClean, exitAddrTarget) {
+			continue
+		}
+		nodeUUID, _ := nm["uuid"].(string)
+		if nodeUUID == "" {
+			continue
+		}
+		var activeInbUUIDs []string
+		alreadyEnabled := false
+		if aInbs, ok := cp["activeInbounds"].([]any); ok {
+			for _, ai := range aInbs {
+				if aim, ok := ai.(map[string]any); ok {
+					if u, _ := aim["uuid"].(string); u != "" {
+						activeInbUUIDs = append(activeInbUUIDs, u)
+						if u == bridgeInboundUUID {
 							alreadyEnabled = true
 						}
 					}
-				}
-			}
-			if !alreadyEnabled {
-				activeInbUUIDs = append(activeInbUUIDs, bridgeInboundUUID)
-				nodePatch := map[string]any{
-					"uuid": nodeUUID,
-					"configProfile": map[string]any{
-						"activeConfigProfileUuid": exitProfUUID,
-						"activeInbounds":          activeInbUUIDs,
-					},
-				}
-				for try := 0; try < 3; try++ {
-					pStatus, _, pErr := doPanelJSON(client, "PATCH", targetURL+"/api/nodes", cleanToken, nodePatch)
-					if pErr == nil && pStatus < 400 {
-						break
+				} else if s, ok := ai.(string); ok && s != "" {
+					activeInbUUIDs = append(activeInbUUIDs, s)
+					if s == bridgeInboundUUID {
+						alreadyEnabled = true
 					}
-					time.Sleep(1500 * time.Millisecond)
 				}
-				time.Sleep(1500 * time.Millisecond)
 			}
 		}
+		if alreadyEnabled {
+			patchedAny = true
+			continue
+		}
+		activeInbUUIDs = append(activeInbUUIDs, bridgeInboundUUID)
+		nodePatch := map[string]any{
+			"uuid": nodeUUID,
+			"configProfile": map[string]any{
+				"activeConfigProfileUuid": exitProfUUID,
+				"activeInbounds":          activeInbUUIDs,
+			},
+		}
+		var lastPErr error
+		var lastPStatus int
+		for try := 0; try < 3; try++ {
+			pStatus, _, pErr := doPanelJSON(client, "PATCH", targetURL+"/api/nodes", cleanToken, nodePatch)
+			lastPStatus = pStatus
+			lastPErr = pErr
+			if pErr == nil && pStatus < 400 {
+				patchedAny = true
+				break
+			}
+			time.Sleep(1500 * time.Millisecond)
+		}
+		if !patchedAny {
+			return types.SetupSplitBridgeResponse{
+				Success: false,
+				Error:   fmt.Sprintf("не удалось активировать Bridge Inbound на Exit-ноде %s: HTTP %d (%v)", nodeUUID, lastPStatus, lastPErr),
+			}
+		}
+		time.Sleep(1500 * time.Millisecond)
 	}
 
 	// Step 2: Create dedicated Bridge Internal Squad
@@ -423,6 +468,10 @@ func SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBrid
 		return types.SetupSplitBridgeResponse{Success: false, Error: fmt.Sprintf("Ошибка генерации Reality ключа: %v", errKey)}
 	}
 	ruSNI := strings.TrimSpace(req.RUSNI)
+	ruSNI = strings.TrimPrefix(strings.TrimPrefix(ruSNI, "https://"), "http://")
+	if idx := strings.IndexAny(ruSNI, "/:?#"); idx != -1 {
+		ruSNI = ruSNI[:idx]
+	}
 	if ruSNI == "" {
 		ruSNI = "www.microsoft.com"
 	}
@@ -436,6 +485,10 @@ func SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBrid
 		},
 		map[string]any{
 			"protocol":    []string{"bittorrent"},
+			"outboundTag": "block",
+		},
+		map[string]any{
+			"port":        "25,465,587",
 			"outboundTag": "block",
 		},
 	}
@@ -517,7 +570,7 @@ func SetupSplitBridgeInPanel(panelURL, apiToken string, req types.SetupSplitBrid
 						"serverName":  bridgeSNI,
 						"fingerprint": "chrome",
 						"publicKey":   bridgePubKey,
-						"shortId":     "",
+						"shortId":     bridgeShortID,
 					},
 				},
 			},

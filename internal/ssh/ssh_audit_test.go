@@ -108,8 +108,8 @@ func TestSSHAudit_ParseSSHAuth(t *testing.T) {
 
 func TestBuildDecoySiteScript_TemplateCategories(t *testing.T) {
 	script := buildDecoySiteScript("/var/www/decoy", "it_corp", "")
-	if !strings.Contains(script, `TEMPLATE="it_corp"`) {
-		t.Errorf("expected TEMPLATE=it_corp in script")
+	if !strings.Contains(script, `TEMPLATE='it_corp'`) {
+		t.Errorf("expected single-quoted TEMPLATE='it_corp' in script")
 	}
 	if !strings.Contains(script, `rm -rf /tmp/decoy_tpl/out/*/assets`) {
 		t.Errorf("expected non-template assets directory cleanup")
@@ -122,7 +122,7 @@ func TestBuildDecoySiteScript_TemplateCategories(t *testing.T) {
 	}
 
 	cloneScript := buildDecoySiteScript("/var/www/decoy", "clone", "example.com")
-	if !strings.Contains(cloneScript, `RAW_CLONE_URL="https://example.com"`) {
-		t.Errorf("expected normalized clone URL")
+	if !strings.Contains(cloneScript, `RAW_CLONE_URL='https://example.com'`) {
+		t.Errorf("expected single-quoted normalized clone URL")
 	}
 }

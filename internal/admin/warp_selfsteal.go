@@ -142,8 +142,17 @@ if [ "$USE_NATIVE" -eq 1 ]; then
   sed -i 's/,\s*[0-9a-fA-F:]\+\/128//' "$WGCF_DIR/wgcf-profile.conf"
   sed -i '/Address = [0-9a-fA-F:]\+\/128/d' "$WGCF_DIR/wgcf-profile.conf"
   if ! grep -q '^Table = off' "$WGCF_DIR/wgcf-profile.conf"; then
-    sed -i '/^MTU =/a Table = off' "$WGCF_DIR/wgcf-profile.conf"
+    if grep -q '^MTU =' "$WGCF_DIR/wgcf-profile.conf"; then
+      sed -i '/^MTU =/a Table = off' "$WGCF_DIR/wgcf-profile.conf"
+    else
+      sed -i '/^\[Interface\]/a Table = off' "$WGCF_DIR/wgcf-profile.conf"
+    fi
   fi
+  if ! grep -q '^Table = off' "$WGCF_DIR/wgcf-profile.conf"; then
+    echo "ОШИБКА: не удалось добавить Table = off в wgcf-profile.conf — прерывание во избежание потери SSH."
+    exit 1
+  fi
+  chmod 600 "$WGCF_DIR/wgcf-account.toml" 2>/dev/null || true
   if ! grep -q '^PostUp =' "$WGCF_DIR/wgcf-profile.conf"; then
     sed -i '/^Table = off/a PostUp = ip -4 route replace default dev %i table 51888; ip -4 rule add fwmark 51888 lookup 51888 2>/dev/null || true; ip -4 rule add oif %i lookup 51888 2>/dev/null || true\nPostDown = ip -4 rule del fwmark 51888 lookup 51888 2>/dev/null || true; ip -4 rule del oif %i lookup 51888 2>/dev/null || true; ip -4 route del default dev %i table 51888 2>/dev/null || true' "$WGCF_DIR/wgcf-profile.conf"
   fi

@@ -9,7 +9,7 @@ import { InfoBar } from "../ui/InfoBar";
 interface EditRelayTargetModalProps {
   server: types.SavedServer | null;
   onClose: () => void;
-  onUpdated: (updated: types.SavedServer) => void;
+  onUpdated: (updated: types.SavedServer) => Promise<boolean>;
   onNotify: (type: "success" | "error" | "info", msg: string) => void;
 }
 
@@ -95,9 +95,11 @@ export const EditRelayTargetModal: React.FC<EditRelayTargetModalProps> = ({
           relay_sni: isHaproxy ? sni.trim() : "",
           relay_proxy_proto: isHaproxy ? proxyProto : false,
         });
-        onUpdated(updated);
-        onNotify("success", res.output || "Маршрут моста успешно обновлен");
-        onClose();
+        const saved = await onUpdated(updated);
+        if (saved) {
+          onNotify("success", res.output || "Маршрут моста успешно обновлен");
+          onClose();
+        }
       } else {
         onNotify("error", res.error || "Не удалось обновить мост");
       }

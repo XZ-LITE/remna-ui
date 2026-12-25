@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	runtimeOS "runtime"
 	"strings"
 	"time"
@@ -313,9 +314,13 @@ func (a *App) DownloadBackup(server types.SavedServer, fileName string) types.Co
 	if app == nil {
 		return types.CommandResult{Success: false, Error: "Приложение недоступно."}
 	}
+	safeName := filepath.Base(strings.TrimSpace(fileName))
+	if safeName == "" || safeName == "." || safeName == ".." {
+		return types.CommandResult{Success: false, Error: "Некорректное имя файла резервной копии."}
+	}
 	dialog := app.Dialog.SaveFile().
 		SetMessage("Сохранить резервную копию на диск").
-		SetFilename(fileName).
+		SetFilename(safeName).
 		AddFilter("Gzip Archive (*.tar.gz)", "*.tar.gz")
 	if win := app.Window.Current(); win != nil {
 		dialog.AttachToWindow(win)
@@ -324,7 +329,7 @@ func (a *App) DownloadBackup(server types.SavedServer, fileName string) types.Co
 	if err != nil || targetPath == "" {
 		return types.CommandResult{Success: false, Error: "Сохранение отменено пользователем."}
 	}
-	return admin.DownloadBackupStream(server, fileName, targetPath)
+	return admin.DownloadBackupStream(server, safeName, targetPath)
 }
 
 func (a *App) RestoreBackup(server types.SavedServer, fileName string, scope string, createSafetyBackup bool) types.RestoreBackupResult {

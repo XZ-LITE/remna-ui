@@ -66,6 +66,9 @@ func getOrCreateSecretServiceKey() ([]byte, bool) {
 	if sessionPath == "" {
 		return nil, false
 	}
+	defer func() {
+		_ = conn.Object(secretServiceDest, sessionPath).CallWithContext(ctx, "org.freedesktop.Secret.Session.Close", 0).Err
+	}()
 
 	attrs := map[string]string{
 		"application": "remnawave-ui",
@@ -85,16 +88,29 @@ func getOrCreateSecretServiceKey() ([]byte, bool) {
 
 	if len(unlockedItems) > 0 {
 		var secrets map[dbus.ObjectPath]dbusSecret
-		if err := svc.CallWithContext(ctx, secretServiceInterface+".GetSecrets", 0, []dbus.ObjectPath{unlockedItems[0]}, sessionPath).Store(&secrets); err == nil {
-			if sec, ok := secrets[unlockedItems[0]]; ok {
-				if raw, decErr := hex.DecodeString(strings.TrimSpace(string(sec.Value))); decErr == nil && len(raw) == 32 {
-					return raw, true
-				}
-			}
+		if err := svc.CallWithContext(ctx, secretServiceInterface+".GetSecrets", 0, []dbus.ObjectPath{unlockedItems[0]}, sessionPath).Store(&secrets); err != nil {
+			// Item exists, do not overwrite on transient GetSecrets failure.
+			return nil, false
 		}
+		sec, ok := secrets[unlockedItems[0]]
+		if !ok {
+			return nil, false
+		}
+		defer crypto.Memclr(sec.Value)
+		raw, decErr := hex.DecodeString(strings.TrimSpace(string(sec.Value)))
+		if decErr != nil || len(raw) != 32 {
+			// Existing item has unexpected format, do not overwrite it.
+			return nil, false
+		}
+		return raw, true
 	}
 
-	// Create a new 256-bit key in the default collection
+	// If matching items exist but are locked, never overwrite them with a fresh key.
+	if len(lockedItems) > 0 {
+		return nil, false
+	}
+
+	// Create a new 256-bit key in the default collection with replace=false.
 	newKey, err := generateRandomAESKey()
 	if err != nil {
 		return nil, false
@@ -115,7 +131,7 @@ func getOrCreateSecretServiceKey() ([]byte, bool) {
 	coll := conn.Object(secretServiceDest, dbus.ObjectPath(secretCollectionPath))
 	var createdItem dbus.ObjectPath
 	var createPrompt dbus.ObjectPath
-	if err := coll.CallWithContext(ctx, secretCollInterface+".CreateItem", 0, props, sec, true).Store(&createdItem, &createPrompt); err != nil || createdItem == "" {
+	if err := coll.CallWithContext(ctx, secretCollInterface+".CreateItem", 0, props, sec, false).Store(&createdItem, &createPrompt); err != nil || createdItem == "" || createdItem == "/" {
 		crypto.Memclr(newKey)
 		return nil, false
 	}

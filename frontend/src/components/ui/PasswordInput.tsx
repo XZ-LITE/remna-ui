@@ -64,8 +64,8 @@ export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(({
         disabled={disabled}
         className={`win-textbox ${className}`}
         style={{
-          width: "100%",
           ...style,
+          width: "100%",
           paddingRight: rightPadding,
           ...(leftPadding ? { paddingLeft: leftPadding } : {}),
         }}

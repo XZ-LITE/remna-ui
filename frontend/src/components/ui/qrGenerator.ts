@@ -47,10 +47,24 @@ function rsCalc(data: number[], numEc: number): number[] {
   return res.slice(data.length);
 }
 
-// Byte capacities for EC Level L
+// Byte capacities & ISO/IEC 18004 EC Level L block parameters (Versions 1..10)
 const CAPACITIES_L = [0, 17, 32, 53, 78, 106, 134, 154, 192, 230, 271];
 const TOTAL_CODEWORDS = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346];
-const EC_CODEWORDS = [0, 7, 10, 15, 20, 26, 36, 40, 48, 60, 72];
+const EC_PER_BLOCK_L = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18];
+// Each entry lists [blockCount, dataCodewordsPerBlock] groups
+const DATA_BLOCKS_L: [number, number][][] = [
+  [],
+  [[1, 19]],
+  [[1, 34]],
+  [[1, 55]],
+  [[1, 80]],
+  [[1, 108]],
+  [[2, 68]],
+  [[2, 78]],
+  [[2, 97]],
+  [[2, 116]],
+  [[2, 68], [2, 69]],
+];
 const ALIGN_POS = [
   [],
   [],
@@ -70,19 +84,22 @@ export function generateQRCodeSVGPath(text: string): { path: string; size: numbe
   const encoder = new TextEncoder();
   let bytes = Array.from(encoder.encode(text));
 
-  // Determine Version
+  // Determine Version (fail explicitly instead of silently truncating long URLs)
   let version = 1;
   while (version <= 10 && bytes.length > CAPACITIES_L[version]) {
     version++;
   }
   if (version > 10) {
-    version = 10;
-    bytes = bytes.slice(0, CAPACITIES_L[10]);
+    throw new Error(`Данные слишком длинные для QR-кода (${bytes.length} байт, максимум ${CAPACITIES_L[10]})`);
   }
 
   const totalCodewords = TOTAL_CODEWORDS[version];
-  const ecCodewords = EC_CODEWORDS[version];
-  const dataCodewords = totalCodewords - ecCodewords;
+  const ecPerBlock = EC_PER_BLOCK_L[version];
+  const blockGroups = DATA_BLOCKS_L[version];
+  const dataCodewords = blockGroups.reduce((acc, [count, size]) => acc + count * size, 0);
+  if (dataCodewords + blockGroups.reduce((acc, [count]) => acc + count, 0) * ecPerBlock !== totalCodewords) {
+    throw new Error("Внутренняя ошибка таблицы блоков QR");
+  }
 
   // 2. Build BitBuffer: Byte Mode (0100) + Count Indicator + Data + Terminator
   const bits: number[] = [];
@@ -126,9 +143,31 @@ export function generateQRCodeSVGPath(text: string): { path: string; size: numbe
     rawData.push(byteVal);
   }
 
-  // 3. Compute Reed-Solomon EC Codewords
-  const ec = rsCalc(rawData, ecCodewords);
-  const finalCodewords = [...rawData, ...ec];
+  // 3. Split data codewords into ISO/IEC 18004 blocks, compute RS EC per block, and interleave
+  const dataBlocks: number[][] = [];
+  const ecBlocks: number[][] = [];
+  let offset = 0;
+  let maxDataLen = 0;
+  for (const [count, blockLen] of blockGroups) {
+    for (let i = 0; i < count; i++) {
+      const blk = rawData.slice(offset, offset + blockLen);
+      offset += blockLen;
+      dataBlocks.push(blk);
+      ecBlocks.push(rsCalc(blk, ecPerBlock));
+      if (blk.length > maxDataLen) maxDataLen = blk.length;
+    }
+  }
+  const finalCodewords: number[] = [];
+  for (let i = 0; i < maxDataLen; i++) {
+    for (const blk of dataBlocks) {
+      if (i < blk.length) finalCodewords.push(blk[i]);
+    }
+  }
+  for (let i = 0; i < ecPerBlock; i++) {
+    for (const ecBlk of ecBlocks) {
+      if (i < ecBlk.length) finalCodewords.push(ecBlk[i]);
+    }
+  }
 
   // 4. Matrix Initialization
   const size = version * 4 + 17;
@@ -200,6 +239,27 @@ export function generateQRCodeSVGPath(text: string): { path: string; size: numbe
   }
   reserved[size - 8][8] = true;
   matrix[size - 8][8] = true;
+
+  // Version Information blocks (ISO/IEC 18004, mandatory for versions >= 7)
+  if (version >= 7) {
+    let v = version << 12;
+    for (let i = 5; i >= 0; i--) {
+      if (v & (1 << (i + 12))) v ^= 0x1f25 << i;
+    }
+    const versionInfo = (version << 12) | v;
+    for (let i = 0; i < 18; i++) {
+      const bit = ((versionInfo >> i) & 1) === 1;
+      const r1 = size - 11 + (i % 3);
+      const c1 = Math.floor(i / 3);
+      reserved[r1][c1] = true;
+      matrix[r1][c1] = bit;
+
+      const r2 = Math.floor(i / 3);
+      const c2 = size - 11 + (i % 3);
+      reserved[r2][c2] = true;
+      matrix[r2][c2] = bit;
+    }
+  }
 
   // 5. Fill Data Codewords in Zigzag Order
   const allBits: number[] = [];

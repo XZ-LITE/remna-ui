@@ -117,20 +117,19 @@ func BuildAntiProbingScript(panelIP string, clientPorts []int, hideNodePort, ste
 		sb.WriteString(fmt.Sprintf("iptables -A REMNA_DOCKER -s 127.0.0.1 -p tcp --dport %d -j ACCEPT\n", nodePort))
 
 		if cleanPanelIP != "" {
-			// cleanPanelIP can be an IPv4 or comma/space separated list of IPs
-			ips := strings.FieldsFunc(cleanPanelIP, func(r rune) bool {
-				return r == ',' || r == ' ' || r == ';'
-			})
-			for _, ip := range ips {
-				cleanIP := strings.TrimSpace(ip)
-				if cleanIP != "" {
+			// Strictly validate every IP/CIDR/hostname before interpolating into iptables commands.
+			validatedIPs, errSan := sanitizePanelTargets(cleanPanelIP)
+			if errSan != nil {
+				sb.WriteString(fmt.Sprintf("# WARNING: Invalid panel target ignored (%v). Port %d left open to prevent lockout.\n", errSan, nodePort))
+			} else if len(validatedIPs) > 0 {
+				for _, cleanIP := range validatedIPs {
 					sb.WriteString(fmt.Sprintf("iptables -A REMNA_DOCKER -p tcp --dport %d -s %s -j ACCEPT\n", nodePort, cleanIP))
 					sb.WriteString(fmt.Sprintf("iptables -A REMNA_INPUT -p tcp --dport %d -s %s -j ACCEPT\n", nodePort, cleanIP))
 				}
+				// Only apply DROP when valid panel IPs were explicitly whitelisted!
+				sb.WriteString(fmt.Sprintf("iptables -A REMNA_DOCKER -p tcp --dport %d -j DROP\n", nodePort))
+				sb.WriteString(fmt.Sprintf("iptables -A REMNA_INPUT -p tcp --dport %d -j DROP\n", nodePort))
 			}
-			// Only apply DROP when panel IP was explicitly whitelisted to prevent locking out the panel!
-			sb.WriteString(fmt.Sprintf("iptables -A REMNA_DOCKER -p tcp --dport %d -j DROP\n", nodePort))
-			sb.WriteString(fmt.Sprintf("iptables -A REMNA_INPUT -p tcp --dport %d -j DROP\n", nodePort))
 		} else {
 			sb.WriteString(fmt.Sprintf("# Note: Panel IP not provided. Port %d left open to prevent panel disconnection.\n", nodePort))
 		}
@@ -584,7 +583,7 @@ if [ "$USE_LE" -eq 1 ]; then
   SERVER_NAME="$DOMAIN"
 else
   if [ ! -f /etc/nginx/ssl/decoy.crt ]; then
-    CN="${DOMAIN:-%s}"
+    CN="${DOMAIN:-localhost}"
     openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
       -keyout /etc/nginx/ssl/decoy.key \
       -out /etc/nginx/ssl/decoy.crt \
@@ -633,7 +632,7 @@ rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/decoy /etc/nginx
 ln -sf /etc/nginx/sites-available/decoy.conf /etc/nginx/sites-enabled/decoy.conf
 systemctl enable nginx >/dev/null 2>&1 || true
 nginx -t && (systemctl reload nginx || systemctl restart nginx)
-`, cleanDomain, server.Host)
+`, cleanDomain)
 
 	out, err := session.CombinedOutput(script)
 	if err != nil {

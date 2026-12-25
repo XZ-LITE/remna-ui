@@ -17,6 +17,19 @@ import (
 	"remna-ui/internal/types"
 )
 
+const maxAPIResponseBytes = 8 << 20 // 8 MiB safety cap
+
+func readBoundedBody(r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxAPIResponseBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxAPIResponseBytes {
+		return nil, fmt.Errorf("ответ API превышает допустимый лимит (%d МБ)", maxAPIResponseBytes/(1<<20))
+	}
+	return data, nil
+}
+
 var sharedHTTPClient = &http.Client{
 	Timeout: 25 * time.Second,
 	Transport: &http.Transport{
@@ -538,18 +551,22 @@ func createDefaultConfigProfile(targetURL, token string, decoyDomain, portMode s
 				respRetry, errDoRetry := client.Do(reqRetry)
 				if errDoRetry == nil {
 					defer respRetry.Body.Close()
-					retryBody, _ := io.ReadAll(respRetry.Body)
-					retryProfiles := parseProfilesFromBytes(retryBody)
-					if len(retryProfiles) > 0 {
-						uuid, inbounds := extractProfileUUIDAndInbounds(targetURL, token, client, retryProfiles[0])
-						if uuid != "" {
-							return uuid, inbounds, nil
+					if respRetry.StatusCode >= 200 && respRetry.StatusCode < 300 {
+						retryBody, errReadRetry := readBoundedBody(respRetry.Body)
+						if errReadRetry == nil {
+							retryProfiles := parseProfilesFromBytes(retryBody)
+							if len(retryProfiles) > 0 {
+								uuid, inbounds := extractProfileUUIDAndInbounds(targetURL, token, client, retryProfiles[0])
+								if uuid != "" {
+									return uuid, inbounds, nil
+								}
+							}
 						}
-					}
-					// Re-fetch active profile after retry creation
-					pUUID, pInbounds, errFetchRetry := fetchActiveConfigProfile(targetURL, token, decoyDomain, client)
-					if errFetchRetry == nil && pUUID != "" {
-						return pUUID, pInbounds, nil
+						// Re-fetch active profile after retry creation
+						pUUID, pInbounds, errFetchRetry := fetchActiveConfigProfile(targetURL, token, decoyDomain, client)
+						if errFetchRetry == nil && pUUID != "" {
+							return pUUID, pInbounds, nil
+						}
 					}
 				}
 			}
@@ -602,19 +619,26 @@ func CreateNodeInPanel(panelURL, apiToken string, req types.CreateNodeRequest) t
 		req.Name = fmt.Sprintf("Node-%s-%d", req.Country, req.Port)
 	}
 
-	// Self-healing: remove stale disconnected node entries matching IP and port without touching active connected nodes
+	// Self-healing: remove stale disconnected node entries matching a non-empty address AND exact port
+	// without touching active connected nodes, empty-address entries, or nodes on other ports.
 	existingNodes, errGet := GetNodes(targetURL, cleanToken)
 	if errGet == nil {
 		reqAddrClean := strings.Trim(strings.TrimSpace(req.Address), "[]")
-		for _, n := range existingNodes {
-			nodeAddrClean := strings.Trim(strings.TrimSpace(n.Address), "[]")
-			if strings.EqualFold(nodeAddrClean, reqAddrClean) && !n.IsConnected && (n.Port == 0 || n.Port == req.Port) {
-				delReq, errDel := http.NewRequest("DELETE", fmt.Sprintf("%s/api/nodes/%s", targetURL, n.UUID), nil)
-				if errDel == nil {
-					delReq.Header.Set("Authorization", "Bearer "+cleanToken)
-					delResp, errDoDel := client.Do(delReq)
-					if errDoDel == nil {
-						delResp.Body.Close()
+		if reqAddrClean != "" {
+			for _, n := range existingNodes {
+				nodeAddrClean := strings.Trim(strings.TrimSpace(n.Address), "[]")
+				if nodeAddrClean == "" || n.UUID == "" {
+					continue
+				}
+				if strings.EqualFold(nodeAddrClean, reqAddrClean) && !n.IsConnected && n.Port == req.Port {
+					delReq, errDel := http.NewRequest("DELETE", fmt.Sprintf("%s/api/nodes/%s", targetURL, url.PathEscape(n.UUID)), nil)
+					if errDel == nil {
+						delReq.Header.Set("Authorization", "Bearer "+cleanToken)
+						delResp, errDoDel := client.Do(delReq)
+						if errDoDel == nil {
+							_, _ = io.Copy(io.Discard, io.LimitReader(delResp.Body, 4096))
+							delResp.Body.Close()
+						}
 					}
 				}
 			}
@@ -899,29 +923,35 @@ func CreateHostInPanel(panelURL, apiToken, profileUUID, inboundUUID, hostAddress
 	defer hResp.Body.Close()
 
 	if hResp.StatusCode >= 400 {
-		// Fallback for older Remnawave panel builds with flat inboundUuid
-		fbPayload := map[string]any{
-			"inboundUuid": inboundUUID,
-			"remark":      remark,
-			"address":     hostAddress,
-			"port":        port,
-			"sni":         cleanSNI,
-		}
-		fbBytes, _ := json.Marshal(fbPayload)
-		fbReq, _ := http.NewRequest("POST", targetURL+"/api/hosts", bytes.NewBuffer(fbBytes))
-		if fbReq != nil {
-			fbReq.Header.Set("Authorization", "Bearer "+cleanToken)
-			fbReq.Header.Set("Content-Type", "application/json")
-			fbReq.Header.Set("Accept", "application/json")
-			fbResp, errFb := client.Do(fbReq)
-			if errFb == nil {
-				defer fbResp.Body.Close()
-				if fbResp.StatusCode < 400 {
-					return nil
+		// Only fall back to legacy flat inboundUuid DTO on validation errors (400/422), never on auth/conflict/5xx.
+		if hResp.StatusCode == http.StatusBadRequest || hResp.StatusCode == http.StatusUnprocessableEntity {
+			fbPayload := map[string]any{
+				"inboundUuid": inboundUUID,
+				"remark":      remark,
+				"address":     hostAddress,
+				"port":        port,
+				"sni":         cleanSNI,
+			}
+			fbBytes, _ := json.Marshal(fbPayload)
+			fbReq, errReq := http.NewRequest("POST", targetURL+"/api/hosts", bytes.NewBuffer(fbBytes))
+			if errReq == nil {
+				fbReq.Header.Set("Authorization", "Bearer "+cleanToken)
+				fbReq.Header.Set("Content-Type", "application/json")
+				fbReq.Header.Set("Accept", "application/json")
+				fbResp, errFb := client.Do(fbReq)
+				if errFb == nil {
+					defer fbResp.Body.Close()
+					if fbResp.StatusCode < 400 {
+						return nil
+					}
 				}
 			}
 		}
-		return fmt.Errorf("status %d", hResp.StatusCode)
+		errBody, _ := readBoundedBody(hResp.Body)
+		if len(errBody) > 256 {
+			errBody = errBody[:256]
+		}
+		return fmt.Errorf("status %d: %s", hResp.StatusCode, strings.TrimSpace(string(errBody)))
 	}
 
 	return nil
@@ -966,25 +996,26 @@ func AddInboundToSquad(panelURL, apiToken, squadUUID, inboundUUID string) error 
 			}
 		}
 	} else {
+		found := false
 		for _, s := range squads {
 			if s.UUID == cleanSquadUUID {
 				currentInbounds = s.InboundUUIDs
+				found = true
 				break
 			}
 		}
-	}
-
-	// 2. Append new inbound if not already present
-	alreadyPresent := false
-	for _, id := range currentInbounds {
-		if id == inboundUUID {
-			alreadyPresent = true
-			break
+		if !found {
+			return fmt.Errorf("сквад %q не найден в панели Remnawave", cleanSquadUUID)
 		}
 	}
-	if !alreadyPresent {
-		currentInbounds = append(currentInbounds, inboundUUID)
+
+	// 2. Append new inbound if not already present (skip redundant PATCH when already linked)
+	for _, id := range currentInbounds {
+		if id == inboundUUID {
+			return nil
+		}
 	}
+	currentInbounds = append(currentInbounds, inboundUUID)
 
 	// 3. Primary attempt: Remnawave v2/v3 endpoint PATCH /api/internal-squads with body { uuid, inbounds }
 	patchBodyPrimary := map[string]any{
@@ -1003,6 +1034,9 @@ func AddInboundToSquad(panelURL, apiToken, squadUUID, inboundUUID string) error 
 			if pResp1.StatusCode >= 200 && pResp1.StatusCode < 300 {
 				return nil
 			}
+			if pResp1.StatusCode == http.StatusUnauthorized || pResp1.StatusCode == http.StatusForbidden {
+				return fmt.Errorf("нет доступа для изменения сквада (HTTP %d)", pResp1.StatusCode)
+			}
 		}
 	}
 
@@ -1011,7 +1045,7 @@ func AddInboundToSquad(panelURL, apiToken, squadUUID, inboundUUID string) error 
 		"inbounds": currentInbounds,
 	}
 	pBytes2, _ := json.Marshal(patchBodyFB1)
-	pReq2, err := http.NewRequest("PATCH", fmt.Sprintf("%s/api/internal-squads/%s", targetURL, targetSquadUUID), bytes.NewBuffer(pBytes2))
+	pReq2, err := http.NewRequest("PATCH", fmt.Sprintf("%s/api/internal-squads/%s", targetURL, url.PathEscape(targetSquadUUID)), bytes.NewBuffer(pBytes2))
 	if err == nil {
 		pReq2.Header.Set("Authorization", "Bearer "+cleanToken)
 		pReq2.Header.Set("Content-Type", "application/json")
@@ -1022,6 +1056,9 @@ func AddInboundToSquad(panelURL, apiToken, squadUUID, inboundUUID string) error 
 			if pResp2.StatusCode >= 200 && pResp2.StatusCode < 300 {
 				return nil
 			}
+			if pResp2.StatusCode == http.StatusUnauthorized || pResp2.StatusCode == http.StatusForbidden {
+				return fmt.Errorf("нет доступа для изменения сквада (HTTP %d)", pResp2.StatusCode)
+			}
 		}
 	}
 
@@ -1030,8 +1067,8 @@ func AddInboundToSquad(panelURL, apiToken, squadUUID, inboundUUID string) error 
 		"inboundUuids": currentInbounds,
 	}
 	pBytes3, _ := json.Marshal(patchBodyFB2)
-	pReq3, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/api/internal-squads/%s", targetURL, targetSquadUUID), bytes.NewBuffer(pBytes3))
-	if pReq3 != nil {
+	pReq3, err3 := http.NewRequest("PATCH", fmt.Sprintf("%s/api/internal-squads/%s", targetURL, url.PathEscape(targetSquadUUID)), bytes.NewBuffer(pBytes3))
+	if err3 == nil {
 		pReq3.Header.Set("Authorization", "Bearer "+cleanToken)
 		pReq3.Header.Set("Content-Type", "application/json")
 		pReq3.Header.Set("Accept", "application/json")

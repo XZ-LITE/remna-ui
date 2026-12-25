@@ -61,7 +61,7 @@ func getSSHConfig(user, password, keyPath string) (*ssh.ClientConfig, error) {
 	return &ssh.ClientConfig{
 		User:            user,
 		Auth:            authMethods,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: admin.HostKeyCallback(),
 		Timeout:         admin.GetSSHTimeout(),
 	}, nil
 }
@@ -151,8 +151,8 @@ func buildDecoySiteScript(siteDir, template, cloneURL string) string {
 
 	return fmt.Sprintf(`
 SITE_DIR="%s"
-TEMPLATE="%s"
-RAW_CLONE_URL="%s"
+TEMPLATE=%s
+RAW_CLONE_URL=%s
 
 mkdir -p "$SITE_DIR"
 command -v curl >/dev/null 2>&1 || (DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -qq curl wget unzip >/dev/null 2>&1 || true)
@@ -310,7 +310,7 @@ fi
 if [ "$SITE_DIR" != "/var/www/html" ] && [ -d /var/www/html ]; then
   cp -rf "$SITE_DIR"/* /var/www/html/ 2>/dev/null || true
 fi
-`, siteDir, template, cleanClone, generator.RenderCamouflageSite(), generator.RenderCamouflageSite())
+`, siteDir, quoteCmd(template), quoteCmd(cleanClone), generator.RenderCamouflageSite(), generator.RenderCamouflageSite())
 }
 
 func DeployRemotely(
@@ -360,8 +360,16 @@ func DeployRemotely(
 		}
 		defer session.Close()
 
-		stdout, _ := session.StdoutPipe()
-		stderr, _ := session.StderrPipe()
+		stdout, err := session.StdoutPipe()
+		if err != nil {
+			emitLog("error", fmt.Sprintf("Не удалось открыть stdout: %v", err))
+			return err
+		}
+		stderr, err := session.StderrPipe()
+		if err != nil {
+			emitLog("error", fmt.Sprintf("Не удалось открыть stderr: %v", err))
+			return err
+		}
 
 		if err := session.Start("bash -lc " + quoteCmd(command)); err != nil {
 			emitLog("error", fmt.Sprintf("Не удалось запустить команду: %v", err))
@@ -509,7 +517,7 @@ sysctl --system >/dev/null 2>&1 || sysctl -p /etc/sysctl.d/99-remna-bbr.conf >/d
 		if sshPortToAllow != 22 {
 			ufwCmd += "ufw allow 22/tcp; "
 		}
-		if plan.NodePort > 0 {
+		if plan.NodePort > 0 && !plan.HideNodePort {
 			ufwCmd += fmt.Sprintf("ufw allow %d/tcp; ", plan.NodePort)
 		}
 		ufwCmd += "ufw --force enable || true; fi"
@@ -709,7 +717,8 @@ sysctl --system >/dev/null 2>&1 || sysctl -p /etc/sysctl.d/99-remna-bbr.conf >/d
 		if nodePort == 0 {
 			nodePort = 2222
 		}
-		if err := runRemoteCmd("Запись node/docker-compose.yml", fmt.Sprintf("mkdir -p %s/node && cat > %s/node/docker-compose.yml <<'EOF'\n%s\nEOF", targetDir, targetDir, generator.RenderNodeCompose(nodePort, plan.NodeSecret))); err != nil {
+		nodeComposeB64 := base64.StdEncoding.EncodeToString([]byte(generator.RenderNodeCompose(nodePort, plan.NodeSecret)))
+		if err := runRemoteCmd("Запись node/docker-compose.yml", fmt.Sprintf("mkdir -p %s/node && chmod 700 %s/node && printf '%%s' %s | base64 -d > %s/node/docker-compose.yml && chmod 600 %s/node/docker-compose.yml", targetDir, targetDir, quoteCmd(nodeComposeB64), targetDir, targetDir)); err != nil {
 			return nil, err
 		}
 	}
@@ -1088,7 +1097,7 @@ fi
 			decoyContentScript := buildDecoySiteScript("$DECOY_ROOT", plan.DecoyTemplate, plan.DecoyCloneURL)
 
 			decoyTemplateRaw := `
-DOMAIN="%s"
+DOMAIN=%s
 FALLBACK_PORT=8444
 DECOY_ROOT="/var/www/decoy"
 
@@ -1157,7 +1166,8 @@ if [ "$USE_LE" -eq 1 ]; then
   SERVER_NAME="$DOMAIN"
 else
   if [ ! -f /etc/nginx/ssl/decoy.crt ]; then
-    CN="${DOMAIN:-%s}"
+    FALLBACK_CN=%s
+    CN="${DOMAIN:-$FALLBACK_CN}"
     openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
       -keyout /etc/nginx/ssl/decoy.key \
       -out /etc/nginx/ssl/decoy.crt \
@@ -1231,7 +1241,7 @@ nginx -t && (systemctl reload nginx || systemctl restart nginx)
 HTTP_CODE=$(curl -k -s -o /dev/null -w "%%{http_code}" https://127.0.0.1:$FALLBACK_PORT || echo "000")
 echo "Decoy HTTP Status: $HTTP_CODE"
 `
-			decoyScript := fmt.Sprintf(decoyTemplateRaw, cleanDecoyDomain, plan.SshHost, hasProxy)
+			decoyScript := fmt.Sprintf(decoyTemplateRaw, quoteCmd(cleanDecoyDomain), quoteCmd(plan.SshHost), hasProxy)
 			decoyScript = strings.Replace(decoyScript, "__DECOY_CONTENT_SCRIPT__", decoyContentScript, 1)
 			if err := runRemoteCmd("Установка Nginx SelfSteal Decoy (:8444)", decoyScript); err != nil {
 				emitLog("warn", fmt.Sprintf("Предупреждение при запуске Nginx SelfSteal Decoy: %v", err))
@@ -1453,8 +1463,15 @@ if ! command -v unzip >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; t
   DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -qq unzip curl >/dev/null 2>&1 || true
 fi
 CORE_OK=0
+XRAY_ARCH=$(uname -m)
+case "$XRAY_ARCH" in
+  x86_64|amd64) XRAY_ZIP="Xray-linux-64.zip" ;;
+  aarch64|arm64) XRAY_ZIP="Xray-linux-arm64-v8a.zip" ;;
+  *) echo "Неподдерживаемая архитектура для кастомного ядра Xray: $XRAY_ARCH"; XRAY_ZIP="" ;;
+esac
+if [ -n "$XRAY_ZIP" ]; then
 for PREFIX in "" "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.net/"; do
-  URL="${PREFIX}https://github.com/Jolymmiles/Xray-core/releases/download/v26.9.5-0936/Xray-linux-64.zip"
+  URL="${PREFIX}https://github.com/Jolymmiles/Xray-core/releases/download/v26.9.5-0936/${XRAY_ZIP}"
   if curl -fsSL --connect-timeout 8 --max-time 90 -o /tmp/xray_dl/xray.zip "$URL" 2>/dev/null; then
     if [ -s /tmp/xray_dl/xray.zip ] && [ "$(head -c 2 /tmp/xray_dl/xray.zip)" = "PK" ]; then
       if command -v unzip >/dev/null 2>&1; then
@@ -1471,6 +1488,7 @@ for PREFIX in "" "https://ghfast.top/" "https://gh-proxy.com/" "https://ghproxy.
     fi
   fi
 done
+fi
 rm -rf /tmp/xray_dl
 if [ "$CORE_OK" -eq 1 ]; then
   echo "Кастомное ядро Jolymmiles Xray успешно установлено: $(%s/xray-custom version 2>/dev/null | head -n1)"
@@ -1537,17 +1555,20 @@ fi
 		metricsPass,
 		"",
 	)
-	if err := runRemoteCmd("Запись .env", fmt.Sprintf("cat > %s/.env <<'EOF'\n%s\nEOF", targetDir, envContent)); err != nil {
+	envB64 := base64.StdEncoding.EncodeToString([]byte(envContent))
+	if err := runRemoteCmd("Запись .env", fmt.Sprintf("printf '%%s' %s | base64 -d > %s/.env && chmod 600 %s/.env", quoteCmd(envB64), targetDir, targetDir)); err != nil {
 		return nil, err
 	}
 
 	nginxConf := generator.RenderStealthNginxConf(panelDomain, subDomain, decoyDomain, plan.SecretGate, plan.UseCamouflage)
-	if err := runRemoteCmd("Запись nginx.conf (Stealth Fallback)", fmt.Sprintf("cat > %s/nginx.conf <<'EOF'\n%s\nEOF", targetDir, nginxConf)); err != nil {
+	nginxB64 := base64.StdEncoding.EncodeToString([]byte(nginxConf))
+	if err := runRemoteCmd("Запись nginx.conf (Stealth Fallback)", fmt.Sprintf("printf '%%s' %s | base64 -d > %s/nginx.conf", quoteCmd(nginxB64), targetDir)); err != nil {
 		return nil, err
 	}
 
 	composeContent := generator.RenderAllInOneStealthCompose(appSecret, dbPass, metricsPass, tempApiToken, tempSecretKey, plan.XrayCoreType)
-	if err := runRemoteCmd("Запись docker-compose.yml", fmt.Sprintf("cat > %s/docker-compose.yml <<'EOF'\n%s\nEOF", targetDir, composeContent)); err != nil {
+	composeB64 := base64.StdEncoding.EncodeToString([]byte(composeContent))
+	if err := runRemoteCmd("Запись docker-compose.yml", fmt.Sprintf("printf '%%s' %s | base64 -d > %s/docker-compose.yml && chmod 600 %s/docker-compose.yml", quoteCmd(composeB64), targetDir, targetDir)); err != nil {
 		return nil, err
 	}
 

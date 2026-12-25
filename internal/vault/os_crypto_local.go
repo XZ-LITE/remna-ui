@@ -45,7 +45,7 @@ func loadOrCreateLocalSalt(storeDir string) ([]byte, error) {
 	localSaltMu.Lock()
 	defer localSaltMu.Unlock()
 
-	_ = os.MkdirAll(storeDir, 0755)
+	_ = os.MkdirAll(storeDir, 0700)
 	saltPath := filepath.Join(storeDir, "vault_local.salt")
 	raw, err := os.ReadFile(saltPath)
 	if err == nil {

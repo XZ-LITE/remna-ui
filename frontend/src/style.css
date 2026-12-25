@@ -209,6 +209,18 @@
   -webkit-user-drag: none;
 }
 
+.win-terminal-body,
+.win-terminal-body *,
+.win-modal-body.terminal-view,
+.win-modal-body.terminal-view *,
+.ip-check-summary,
+.update-notes-body,
+.update-notes-body *,
+code,
+pre {
+  user-select: text;
+}
+
 body {
   font-family: var(--win-font-sans);
   background-color: var(--win-mica-bg);
@@ -3489,6 +3501,7 @@ textarea.win-input {
 
 .win-toast.success { border-left: 3.5px solid var(--win-status-success); }
 .win-toast.error { border-left: 3.5px solid var(--win-status-danger); }
+.win-toast.warning { border-left: 3.5px solid var(--win-status-warning, #fbbf24); }
 .win-toast.info { border-left: 3.5px solid var(--win-accent); }
 
 /* Fluent 2 Backup List Items */
@@ -5214,9 +5227,13 @@ textarea.win-input {
 
 .win-segmented-btn.active {
   background: var(--win-accent);
-  color: #ffffff;
+  color: #0b1220;
   font-weight: 600;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+:root[data-theme="light"] .win-segmented-btn.active {
+  color: #ffffff;
 }
 
 .win-segmented-btn.active.master {

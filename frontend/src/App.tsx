@@ -758,14 +758,29 @@ export function App() {
     const uppers = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const lowers = "abcdefghijklmnopqrstuvwxyz";
     const digits = "0123456789";
-    let res = "";
-    res += uppers[Math.floor(Math.random() * uppers.length)];
-    res += lowers[Math.floor(Math.random() * lowers.length)];
-    res += digits[Math.floor(Math.random() * digits.length)];
+    const secureRandInt = (max: number): number => {
+      const limit = Math.floor(0x100000000 / max) * max;
+      const buf = new Uint32Array(1);
+      do {
+        crypto.getRandomValues(buf);
+      } while (buf[0] >= limit);
+      return buf[0] % max;
+    };
+    const arr: string[] = [
+      uppers[secureRandInt(uppers.length)],
+      lowers[secureRandInt(lowers.length)],
+      digits[secureRandInt(digits.length)],
+    ];
     for (let i = 0; i < 25; i++) {
-      res += chars[Math.floor(Math.random() * chars.length)];
+      arr.push(chars[secureRandInt(chars.length)]);
     }
-    const arr = res.split("").sort(() => 0.5 - Math.random());
+    // Fisher-Yates unbiased shuffle
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = secureRandInt(i + 1);
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
     setAdminPassword(arr.join(""));
   }, []);
 
@@ -1033,7 +1048,7 @@ export function App() {
   }
 
   // App Update & System Info (About Tab)
-  const [appVersion, setAppVersion] = useState<string>("1.1.3");
+  const [appVersion, setAppVersion] = useState<string>("1.1.4");
   const [platformLabel, setPlatformLabel] = useState<string>("Windows x64");
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
@@ -1291,11 +1306,18 @@ export function App() {
       setVaultStatus(st);
       setVaultUnlockOpen(true);
       setNodeApiToken("");
+      setRelayPanelToken("");
       setSshPass("");
       setCloudflareToken("");
       setAdminPassword("");
       setDeployedAdminPass("");
       setNodeSecret("");
+      setEditServerModal(null);
+      setEditRelayModal(null);
+      setNodeModal(null);
+      pendingDeployServerRef.current = null;
+      pendingRelayHostRef.current = null;
+      setServerStatus({});
       await loadServers(false);
       addToast("info", "Хранилище заблокировано");
     } catch (err: any) {
@@ -1379,7 +1401,22 @@ export function App() {
         return;
       }
 
-      if (activeTab === "servers" && !confirmModal && !editServerModal && !nodeModal && !vaultUnlockOpen && !vaultSettingsOpen) {
+      const hasOpenModal = Boolean(
+        confirmModal ||
+        editServerModal ||
+        editRelayModal ||
+        nodeModal ||
+        vaultUnlockOpen ||
+        vaultSettingsOpen ||
+        inspectModal ||
+        restoreModal ||
+        auditModal.server ||
+        ipCheckModal ||
+        vpnProbeModal ||
+        reinstallModal ||
+        uninstallModal
+      );
+      if (activeTab === "servers" && !hasOpenModal) {
         if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r") || (!isInput && e.key === "F5")) {
           e.preventDefault();
           if (savedServers.length > 0 && !Object.values(serverLoading).some(Boolean)) {
@@ -1827,7 +1864,7 @@ export function App() {
   const handleOpenVPNProbeModal = async (srv: types.SavedServer, customVless?: string) => {
     setVpnProbeModal({ server: srv, result: null, loading: true });
     try {
-      const port = 443;
+      const port = srv.role === "relay" && (srv as any).relay_listen_port ? Number((srv as any).relay_listen_port) : 443;
       const res = await ProbeVPNTraffic(srv.host, port, srv.decoy_domain || "", customVless || "", srv, srv.password || "");
       setVpnProbeModal({ server: srv, result: res, loading: false });
     } catch (err: any) {
@@ -2049,6 +2086,7 @@ export function App() {
 
   // Start Deployment
   const handleStart = async () => {
+    if (isDeploying) return;
     if (components.length === 0) {
       addToast("error", "Выберите хотя бы один компонент для развертывания.");
       return;
@@ -2160,13 +2198,14 @@ export function App() {
 
     // Reset previous deployment summary state before starting a new run
     pendingDeployServerRef.current = null;
+    pendingRelayHostRef.current = null;
     setDeployedWebUrl("");
     setDeployedAdminUser("");
     setDeployedAdminPass("");
     setDeployedSubUrl("");
     setDeployedAdminMode(adminCreationMode);
 
-    if (preset === "node-only" && nodeLinkMode === "auto" && (deployMode === "remote" || sshHost.trim())) {
+    if (preset === "node-only" && nodeLinkMode === "auto" && deployMode === "remote") {
       if (!nodePanelUrl.trim() || !nodeApiToken.trim()) {
         addToast("error", "Для авто-привязки ноды укажите URL панели и API токен");
         return;
@@ -2455,10 +2494,10 @@ export function App() {
             ? pendingParentMasterId
             : "",
         location_code: preset === "cascade-relay" ? "RU" : preset === "node-only" ? nodeCountry : "",
-        decoy_domain: deployDecoy ? cleanDecoyDomain : "",
+        decoy_domain: preset === "node-only" && deployDecoy ? cleanDecoyDomain : "",
         port_mode: preset === "node-only" || preset === "cascade-relay" ? "classic" : portMode,
-        xray_core_type: xrayCoreType,
-        api_token: nodeApiToken.trim(),
+        xray_core_type: preset === "all-in-one" || preset === "node-only" || (preset === "cascade-relay" && cascadeMode === "xray-bridge") ? xrayCoreType : "",
+        api_token: preset === "node-only" ? nodeApiToken.trim() : "",
         node_secret: finalSecret,
         cascade_mode: preset === "cascade-relay" ? cascadeMode : "",
         relay_listen_port: preset === "cascade-relay" ? relayListenPort : 0,
@@ -2474,6 +2513,7 @@ export function App() {
         await StartDeployment(plan);
       } catch (err: any) {
         pendingDeployServerRef.current = null;
+        pendingRelayHostRef.current = null;
         setIsDeploying(false);
         setLogs((prev) => [...prev, { status: "error", message: `Не удалось начать установку: ${err}` }]);
         addToast("error", `Ошибка запуска: ${err}`);
@@ -2495,7 +2535,7 @@ export function App() {
     try {
       if (!silentToast) {
         // Manual user trigger explicitly resets Circuit Breaker cooldown
-        await ResetCircuitBreaker(srv.id);
+        await ResetCircuitBreaker(srv.id).catch(() => {});
       }
       const res = await GetServerStatus(srv, (srv as any).password || "");
 
@@ -2632,30 +2672,32 @@ export function App() {
 
 
   // Auto-refresh logs in modal
-
   useEffect(() => {
-
     if (!inspectModal || !inspectModal.autoRefresh) return;
+    const activeServer = inspectModal.server;
+    const activeContainer = inspectModal.container;
+    let cancelled = false;
 
     const interval = setInterval(async () => {
-
       try {
-
-        const out = await GetContainerLogs(inspectModal.server, inspectModal.container);
-
-        setInspectModal((prev) => (prev ? { ...prev, logs: out || "Логи пусты." } : null));
-
+        const out = await GetContainerLogs(activeServer, activeContainer);
+        if (!cancelled) {
+          setInspectModal((prev) =>
+            prev && prev.server.id === activeServer.id && prev.container === activeContainer
+              ? { ...prev, logs: out || "Логи пусты." }
+              : prev
+          );
+        }
       } catch (e) {
-
         console.error(e);
-
       }
-
     }, 3000);
 
-    return () => clearInterval(interval);
-
-  }, [inspectModal?.autoRefresh, inspectModal?.container]);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [inspectModal?.autoRefresh, inspectModal?.container, inspectModal?.server?.id]);
   // 1. Auto-Fix Subscription Token (Contextual Self-Healing)
   const handleAutoFixSub = async (srv: types.SavedServer) => {
     setActionLoading((prev) => ({ ...prev, [`fix-sub-${srv.id}`]: true }));
@@ -2971,9 +3013,11 @@ export function App() {
         if (!fwRes.success) {
           throw new Error(fwRes.error || "Ошибка настройки файрвола");
         }
+        addToast("success", "Правила защиты и сетевой экран успешно применены!");
+      } else {
+        addToast("info", "Ни одно правило защиты не было выбрано для применения.");
       }
 
-      addToast("success", "Правила защиты и сетевой экран успешно применены!");
       const auditRes = await AuditNodeSecurity(srv, panelIp);
       setAuditModal({ server: srv, loading: false, applying: false, audit: auditRes });
     } catch (err: any) {
@@ -5655,7 +5699,7 @@ export function App() {
                                   <div style={{ display: "flex", gap: "6px" }}>
                                     <button
                                       type="button"
-                                      className={`win-button ${adminCreationMode === "auto" ? "win-button-accent" : ""}`}
+                                      className={`win-button ${adminCreationMode === "auto" ? "primary" : ""}`}
                                       style={{ height: "30px", fontSize: "12px", padding: "0 12px" }}
                                       onClick={() => setAdminCreationMode("auto")}
                                     >
@@ -5663,7 +5707,7 @@ export function App() {
                                     </button>
                                     <button
                                       type="button"
-                                      className={`win-button ${adminCreationMode === "custom" ? "win-button-accent" : ""}`}
+                                      className={`win-button ${adminCreationMode === "custom" ? "primary" : ""}`}
                                       style={{ height: "30px", fontSize: "12px", padding: "0 12px" }}
                                       onClick={() => {
                                         setAdminCreationMode("custom");
@@ -5674,7 +5718,7 @@ export function App() {
                                     </button>
                                     <button
                                       type="button"
-                                      className={`win-button ${adminCreationMode === "manual" ? "win-button-accent" : ""}`}
+                                      className={`win-button ${adminCreationMode === "manual" ? "primary" : ""}`}
                                       style={{ height: "30px", fontSize: "12px", padding: "0 12px" }}
                                       onClick={() => setAdminCreationMode("manual")}
                                     >
@@ -8785,8 +8829,18 @@ export function App() {
         server={editRelayModal}
         onClose={() => setEditRelayModal(null)}
         onUpdated={async (updated) => {
-          await SaveServer(updated);
-          await loadServers(false);
+          try {
+            const ok = await SaveServer(updated);
+            if (!ok) {
+              addToast("error", "Мост на сервере обновлен, но не удалось сохранить изменения локально.");
+              return false;
+            }
+            await loadServers(false);
+            return true;
+          } catch (err: any) {
+            addToast("error", `Не удалось сохранить изменения моста: ${err}`);
+            return false;
+          }
         }}
         onNotify={addToast}
       />
